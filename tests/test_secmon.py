@@ -470,3 +470,14 @@ def test_docx_and_binary_readonly_preview(app_ctx):
     res_bin = client.get("/api/files/content?path=raw.bin").get_json()
     assert res_bin["editable"] is False
     assert res_bin["preview_type"] == "binary"
+
+
+def test_top_level_flask_app_entrypoint_for_vercel():
+    from flask import Flask
+    import server
+
+    assert hasattr(server, "app")
+    assert isinstance(server.app, Flask)
+    c = server.app.test_client()
+    assert c.get("/health").status_code == 200
+    assert c.get("/login").status_code == 200

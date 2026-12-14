@@ -12,6 +12,8 @@ import queue
 import secrets
 import shutil
 import socket
+import sys
+import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -121,7 +123,8 @@ def _setup_logger(name: str, log_file: Path, max_bytes: int, backup_count: int) 
 
 def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | None = None) -> Flask:
     """Application factory creating configured Flask server, DB, security, and risk engine."""
-    root_dir = base_dir or BASE_DIR
+    is_vercel = bool(os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV")) and base_dir is None
+    root_dir = Path("/tmp/secmon") if is_vercel else (base_dir or BASE_DIR)
     cfg = load_config()
     if config_override:
         for section, values in config_override.items():
@@ -135,16 +138,32 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
     logging_cfg = cfg["logging"]
     detection_cfg = cfg["detection"]
 
-    db_path = resolve_project_path(server_cfg["database_path"], root_dir)
-    cert_path = resolve_project_path(server_cfg["cert_file"], root_dir)
-    key_path = resolve_project_path(server_cfg["key_file"], root_dir)
-    logs_dir = resolve_project_path(logging_cfg["logs_dir"], root_dir)
-    reports_dir = resolve_project_path(logging_cfg["reports_dir"], root_dir)
-    watch_dir = resolve_project_path(agent_cfg["watch_dir"], root_dir)
-    quarantine_dir = resolve_project_path(agent_cfg.get("quarantine_dir", "quarantine"), root_dir)
+    if is_vercel:
+        db_path = root_dir / "database.db"
+        cert_path = root_dir / "certs/server.crt"
+        key_path = root_dir / "certs/server.key"
+        logs_dir = root_dir / "logs"
+        reports_dir = root_dir / "reports"
+        watch_dir = root_dir / "watched"
+        quarantine_dir = root_dir / "quarantine"
+    else:
+        db_path = resolve_project_path(server_cfg["database_path"], root_dir)
+        cert_path = resolve_project_path(server_cfg["cert_file"], root_dir)
+        key_path = resolve_project_path(server_cfg["key_file"], root_dir)
+        logs_dir = resolve_project_path(logging_cfg["logs_dir"], root_dir)
+        reports_dir = resolve_project_path(logging_cfg["reports_dir"], root_dir)
+        watch_dir = resolve_project_path(agent_cfg["watch_dir"], root_dir)
+        quarantine_dir = resolve_project_path(agent_cfg.get("quarantine_dir", "quarantine"), root_dir)
 
     for folder in (logs_dir, reports_dir, watch_dir, quarantine_dir, cert_path.parent):
         folder.mkdir(parents=True, exist_ok=True)
+
+    if is_vercel and not any(watch_dir.iterdir()):
+        bundled_watch = BASE_DIR / "watched"
+        if bundled_watch.exists():
+            for sample in bundled_watch.iterdir():
+                if sample.is_file():
+                    shutil.copy2(sample, watch_dir / sample.name)
 
     app_logger = _setup_logger(
         "secmon.server",
@@ -162,7 +181,7 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
     secret_key = get_or_create_secret("SECMON_SECRET_KEY", cert_path.parent / "flask_secret.key")
     agent_token = get_or_create_secret("SECMON_AGENT_TOKEN", cert_path.parent / "agent_token.key")
 
-    if server_cfg.get("use_https", True):
+    if server_cfg.get("use_https", True) and not is_vercel:
         ensure_tls_certs(cert_path, key_path)
 
     engine = create_db_engine(db_path)
@@ -173,6 +192,10 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
         template_folder=str(BASE_DIR / "templates"),
         static_folder=str(BASE_DIR / "static"),
     )
+    if is_vercel:
+        from werkzeug.middleware.proxy_fix import ProxyFix
+
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)  # type: ignore[method-assign]
     app.secret_key = secret_key
     app.config["TESTING"] = bool(cfg.get("testing", False))
     app.config["SESSION_COOKIE_HTTPONLY"] = True
@@ -693,7 +716,8 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
             resp.headers["Cache-Control"] = "public, max-age=3600"
 
         if (
-            resp.status_code == 200
+            not is_vercel
+            and resp.status_code == 200
             and not resp.direct_passthrough
             and not resp.is_streamed
             and "Content-Encoding" not in resp.headers
@@ -744,6 +768,7 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
             "current_user": getattr(g, "current_user", None),
             "csrf_token": session.get("csrf_token", ""),
             "app_name": cfg.get("app_name", "SecFileGuard"),
+            "is_serverless": is_vercel,
             "has_perm": lambda perm: bool(g.current_user and has_permission(g.current_user.role, perm)),
         }
 
@@ -1805,7 +1830,7 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
             det["auto_quarantine_critical"] = bool(data["auto_quarantine_critical"])
 
         risk_engine.update_config(det)
-        if not app.config["TESTING"]:
+        if not app.config["TESTING"] and not is_vercel:
             save_config(cfg)
 
         with SessionLocal() as db:
@@ -1969,8 +1994,17 @@ class KeepAliveHandler(WSGIRequestHandler):
             pass
 
 
-if __name__ == "__main__":
+# Top-level WSGI/Flask entrypoint for Vercel and Gunicorn (`server:app`)
+if "pytest" in sys.modules:
+    app = create_app(
+        config_override={"testing": True, "server": {"use_https": False}},
+        base_dir=Path(tempfile.gettempdir()) / "secmon_pytest_entrypoint",
+    )
+else:
     app = create_app()
+
+
+if __name__ == "__main__":
     secmon_ext = app.extensions["secmon"]
     cfg = secmon_ext["config"]
     srv = cfg["server"]

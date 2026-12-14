@@ -164,7 +164,20 @@ window.SecApp = (function () {
   function initSse() {
     const dot = document.getElementById("sse-dot");
     const bell = document.getElementById("sse-bell");
-    if (!dot || typeof EventSource === "undefined") return;
+    if (!dot) return;
+
+    const rtMeta = document.querySelector('meta[name="secmon-realtime"]');
+    const mode = rtMeta ? rtMeta.getAttribute("content") : "sse";
+    if (mode === "polling" || typeof EventSource === "undefined") {
+      dot.classList.add("connected");
+      if (bell) bell.title = "Live Polling идэвхтэй (Serverless)";
+      setInterval(() => {
+        if (!document.hidden) {
+          window.dispatchEvent(new CustomEvent("secmon:security_alert", { detail: {} }));
+        }
+      }, 20000);
+      return;
+    }
 
     const es = new EventSource("/api/stream");
     const closeSse = () => {
