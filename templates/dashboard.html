@@ -1,0 +1,357 @@
+{% extends "base.html" %}
+{% block title %}Хяналтын самбар{% endblock %}
+
+{% block content %}
+<!-- Quixotic Welcome Header Row -->
+<div class="greeting-row">
+  <h1 class="greeting-title">
+    Сайн байна уу, <span class="muted-name">{{ current_user.username if current_user else 'Admin' }}</span>
+  </h1>
+  <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+    <span class="pill-control" style="cursor:default;">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="var(--accent)" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+      <span id="live-date-label">Watchdog Real-Time • TLS</span>
+    </span>
+    {% if has_perm('manage_files') %}
+    <a href="{{ url_for('files_page') }}" class="pill-control primary">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+      Шинэ файл / Туршилт
+    </a>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Top 3-Column Bento Row (mirrors Quixotic layout) -->
+<div class="bento-top">
+  <!-- Left Column: Hero Emerald Card + Weekly/Monitored Metric -->
+  <div class="col-stack">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Бүрэн бүтэн байдал</h2>
+          <div class="card-subtitle">SHA-256 Baseline нийцлийн зорилт</div>
+        </div>
+        <a href="{{ url_for('files_page') }}" class="arrow-circle" title="Файл удирдах">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+        </a>
+      </div>
+
+      <div class="emerald-hero-card">
+        <div class="emerald-hero-top">
+          <span style="letter-spacing:1px;">SHA-256 GUARD</span>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+        </div>
+        <div class="emerald-hero-label">Baseline Compliance</div>
+        <div class="emerald-hero-value tabular" id="kpi-compliance">100.0%</div>
+        <div class="emerald-hero-bottom">
+          <span class="mono" id="kpi-matched-detail">••••  3 / 3 MATCHED</span>
+          <span>TLS 1.3</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-subtitle" style="margin-top:0; margin-bottom:6px;">Хяналттай нийт файл</div>
+      <div class="metric-row">
+        <div class="big-number tabular">
+          <span id="kpi-files">0</span> <span class="muted-dec">файл</span>
+        </div>
+        <span class="badge badge-low" id="kpi-files-badge">Идэвхтэй</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Center Column: Hatched Capsule Bar Chart (Engagement Rate style) -->
+  <div class="card" style="display:flex; flex-direction:column; justify-content:space-between;">
+    <div class="card-header">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span class="event-icon-circle">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
+        </span>
+        <div>
+          <h2 class="card-title">Үйл ажиллагааны идэвх</h2>
+          <div class="card-subtitle">Цаг болон төрлөөр ангилсан урсгал</div>
+        </div>
+      </div>
+
+      <div style="display:flex; align-items:center; gap:8px;">
+        <div class="seg-pill" id="chart-mode-toggle">
+          <button class="seg-btn active" data-mode="timeline" type="button">Цагаар</button>
+          <button class="seg-btn" data-mode="types" type="button">Төрлөөр</button>
+        </div>
+        <a href="{{ url_for('logs_page') }}" class="arrow-circle" title="Дэлгэрэнгүй лог">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+        </a>
+      </div>
+    </div>
+
+    <div class="chart-box" style="height:260px;">
+      <canvas id="engagement-chart"></canvas>
+      <div id="engagement-tooltip" class="chart-tooltip"></div>
+    </div>
+  </div>
+
+  <!-- Right Column: Total Events Area Sparkline + Open Alerts + Agents Cluster -->
+  <div class="col-stack">
+    <div class="card">
+      <div class="card-header" style="margin-bottom:8px;">
+        <div>
+          <h2 class="card-title">Лог ба Мониторинг</h2>
+          <div class="card-subtitle">Бүртгэгдсэн нийт үйл явдал</div>
+        </div>
+        <a href="{{ url_for('logs_page') }}" class="arrow-circle" title="Лог харах">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+        </a>
+      </div>
+      <div style="text-align:center;">
+        <div class="card-subtitle">Нийт үйл явдал</div>
+        <div class="big-number tabular" style="margin-top:2px;">
+          <span id="kpi-events">0</span><span class="muted-dec" id="kpi-events-crit">.0</span>
+        </div>
+      </div>
+      <div class="chart-box-sm">
+        <canvas id="sparkline-chart"></canvas>
+      </div>
+      <div class="dual-pill-actions">
+        {% if has_perm('run_integrity_scan') %}
+        <button class="btn btn-primary btn-sm" id="btn-quick-scan" type="button">Скан ↑</button>
+        {% else %}
+        <a class="btn btn-primary btn-sm" href="{{ url_for('files_page') }}">Файлууд ↑</a>
+        {% endif %}
+        <a class="btn btn-sm" href="{{ url_for('reports_page') }}" style="background:var(--bg-card);">Тайлан ↓</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header" style="margin-bottom:8px;">
+        <div style="display:flex; align-items:center; gap:9px;">
+          <span class="event-icon-circle" style="color:var(--critical);">!</span>
+          <div>
+            <div class="card-title" style="font-size:13.5px;">Нээлттэй сэрэмжлүүлэг</div>
+            <div class="card-subtitle">Шалгах шаардлагатай</div>
+          </div>
+        </div>
+        <a href="{{ url_for('alerts_page') }}" class="arrow-circle" title="Сэрэмжлүүлэг">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+        </a>
+      </div>
+
+      <div class="metric-row" style="margin-bottom:14px;">
+        <div class="big-number tabular" style="font-size:28px;">
+          <span id="kpi-alerts">0</span> <span class="muted-dec" style="font-size:16px;">open</span>
+        </div>
+        <span class="badge badge-critical" id="kpi-critical">0 Crit/High</span>
+      </div>
+
+      <div style="padding-top:12px; border-top:1px solid var(--border-color); display:flex; align-items:center; justify-content:space-between; gap:10px;">
+        <div>
+          <div style="font-weight:700; font-size:13px;">Агентууд (<span id="kpi-agents">0</span>)</div>
+          <div class="card-subtitle" id="agent-backend-hint">Watchdog Nodes</div>
+        </div>
+        <div class="avatar-stack" id="agent-avatars"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Bottom 2-Column Row: Event History Table (Payment History style) + Recent Alerts -->
+<div class="bento-bottom">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Файлын үйлдлийн түүх (Live Stream)</h2>
+        <div class="card-subtitle">Watchdog-оос бодит цагт бүртгэгдсэн сүүлийн өөрчлөлтүүд</div>
+      </div>
+      <a href="{{ url_for('logs_page') }}" class="arrow-circle" title="Бүх түүх">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+      </a>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Файл / Үйлдэл</th>
+            <th>Огноо</th>
+            <th>Цаг</th>
+            <th>Эрсдэлийн төлөв</th>
+            <th>Оноо</th>
+          </tr>
+        </thead>
+        <tbody id="live-events-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Аюулгүй байдлын сэрэмжлүүлэг</h2>
+        <div class="card-subtitle">Илэрсэн зөрчил ба агентын төлөв</div>
+      </div>
+      <a href="{{ url_for('alerts_page') }}" class="arrow-circle" title="Бүх сэрэмжлүүлэг">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+      </a>
+    </div>
+    <div id="recent-alerts-list" style="display:flex; flex-direction:column; gap:10px;"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  let latestData = null;
+  let chartMode = "timeline";
+
+  const dLabel = document.getElementById("live-date-label");
+  if (dLabel) {
+    const now = new Date();
+    dLabel.textContent = now.toLocaleDateString("mn-MN", { year: "numeric", month: "short", day: "numeric" }) + " • Watchdog Live";
+  }
+
+  async function loadDashboard() {
+    try {
+      const data = await SecApp.api("/api/dashboard/summary");
+      latestData = data;
+      renderDashboard(data);
+    } catch (err) {
+      SecApp.toast(err.message, "danger");
+    }
+  }
+
+  function renderMainChart(data) {
+    if (!data) return;
+    if (chartMode === "timeline") {
+      const slice = (data.timeline || []).slice(-6);
+      SecCharts.drawEngagementBars("engagement-chart", slice, "engagement-tooltip");
+    } else {
+      const tc = data.event_type_counts || {};
+      const items = Object.keys(tc).length
+        ? Object.entries(tc).map(([k, v]) => ({ label: k.slice(0, 8).toUpperCase(), total: v, high: 0 }))
+        : [{ label: "CREATED", total: 0, high: 0 }, { label: "MODIFIED", total: 0, high: 0 }, { label: "DELETED", total: 0, high: 0 }];
+      SecCharts.drawEngagementBars("engagement-chart", items, "engagement-tooltip");
+    }
+  }
+
+  function renderDashboard(data) {
+    const k = data.kpis;
+    document.getElementById("kpi-compliance").textContent = `${k.compliance_pct}%`;
+    document.getElementById("kpi-matched-detail").textContent = `••••  ${k.matched_files} / ${k.total_files} MATCHED`;
+    document.getElementById("kpi-files").textContent = k.total_files;
+    document.getElementById("kpi-files-badge").textContent = `${k.matched_files} Бүрэн бүтэн`;
+    document.getElementById("kpi-events").textContent = k.total_events;
+    document.getElementById("kpi-events-crit").textContent = `.${k.critical_alerts}`;
+    document.getElementById("kpi-alerts").textContent = k.open_alerts;
+    document.getElementById("kpi-critical").textContent = `${k.critical_alerts} Crit/High`;
+    document.getElementById("kpi-agents").textContent = k.online_agents;
+
+    renderMainChart(data);
+    const sparkVals = (data.timeline || []).map((t) => t.total);
+    SecCharts.drawAreaSparkline("sparkline-chart", sparkVals);
+
+    const avWrap = document.getElementById("agent-avatars");
+    const agList = data.agents || [];
+    if (agList.length) {
+      document.getElementById("agent-backend-hint").textContent = agList[0].observer_backend || "Watchdog Active";
+      avWrap.innerHTML = agList.slice(0, 3).map((ag, idx) =>
+        `<span class="node-dot-avatar ${ag.status === 'ONLINE' ? 'emerald' : ''}" title="${SecApp.escapeHtml(ag.agent_id)} (${ag.status})">N${idx + 1}</span>`
+      ).join("") + (agList.length > 3 ? `<span class="node-dot-avatar emerald">+${agList.length - 3}</span>` : "");
+    } else {
+      avWrap.innerHTML = `<span class="node-dot-avatar" title="Агент хүлээж байна">0</span>`;
+    }
+
+    const tbody = document.getElementById("live-events-body");
+    tbody.innerHTML = (data.recent_events || []).slice(0, 7).map(renderEventRow).join("") || `<tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:20px;">Үйл явдал бүртгэгдээгүй байна.</td></tr>`;
+
+    const alertsEl = document.getElementById("recent-alerts-list");
+    alertsEl.innerHTML = (data.recent_alerts || []).slice(0, 4).map((a) => `
+      <div style="padding:12px 14px; border:1px solid var(--border-color); border-radius:16px; background:var(--bg-elevated);">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          ${SecApp.badge(a.severity)}
+          ${SecApp.badge(a.status)}
+        </div>
+        <div style="font-weight:700; margin-top:7px; font-size:13px;">${SecApp.escapeHtml(a.title)}</div>
+        <div class="mono" style="color:var(--text-muted); margin-top:2px; font-size:11.5px;">${SecApp.escapeHtml(a.relative_path)}</div>
+      </div>
+    `).join("") || `<div style="color:var(--text-muted); font-size:13px;">Идэвхтэй сэрэмжлүүлэг алга.</div>`;
+  }
+
+  function renderEventRow(ev) {
+    const dtStr = ev.timestamp ? ev.timestamp.split("T") : ["-", "-"];
+    const datePart = dtStr[0] || "-";
+    const timePart = (dtStr[1] || "-").slice(0, 8);
+    const letter = (ev.event_type || "F")[0].toUpperCase();
+    return `<tr>
+      <td>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span class="event-icon-circle">${SecApp.escapeHtml(letter)}</span>
+          <div>
+            <div class="mono" style="font-weight:700;">${SecApp.escapeHtml(ev.relative_path)}</div>
+            <div style="font-size:11.5px; color:var(--text-muted);">${SecApp.escapeHtml(ev.event_type)} • ${SecApp.escapeHtml(ev.agent_id)}</div>
+          </div>
+        </div>
+      </td>
+      <td class="mono" style="color:var(--text-secondary);">${SecApp.escapeHtml(datePart)}</td>
+      <td class="mono" style="color:var(--text-secondary);">${SecApp.escapeHtml(timePart)}</td>
+      <td>${SecApp.badge(ev.risk_level)}</td>
+      <td class="mono" style="font-weight:700;">${ev.risk_score} pts</td>
+    </tr>`;
+  }
+
+  document.getElementById("chart-mode-toggle").addEventListener("click", (e) => {
+    const btn = e.target.closest(".seg-btn");
+    if (!btn) return;
+    document.querySelectorAll("#chart-mode-toggle .seg-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    chartMode = btn.getAttribute("data-mode");
+    renderMainChart(latestData);
+  });
+
+  let dashTimer = null;
+  function scheduleDashboardRefresh() {
+    clearTimeout(dashTimer);
+    dashTimer = setTimeout(loadDashboard, 350);
+  }
+
+  window.addEventListener("secmon:file_event", (e) => {
+    const tbody = document.getElementById("live-events-body");
+    if (tbody) {
+      const temp = document.createElement("tbody");
+      temp.innerHTML = renderEventRow(e.detail);
+      const tr = temp.firstElementChild;
+      tr.classList.add("flash-row");
+      tbody.prepend(tr);
+      while (tbody.children.length > 7) tbody.lastElementChild.remove();
+    }
+    scheduleDashboardRefresh();
+  });
+
+  window.addEventListener("secmon:security_alert", scheduleDashboardRefresh);
+  window.addEventListener("secmon:agent_heartbeat", scheduleDashboardRefresh);
+  window.addEventListener("secmon:theme", () => { if (latestData) renderDashboard(latestData); });
+  window.addEventListener("resize", () => { if (latestData) renderDashboard(latestData); });
+
+  const scanBtn = document.getElementById("btn-quick-scan");
+  if (scanBtn) {
+    scanBtn.addEventListener("click", async () => {
+      try {
+        const res = await SecApp.api("/api/files/scan", { method: "POST", body: "{}" });
+        SecApp.toast(`Скан дууслаа: ${res.summary.scanned_files} файл, ${res.summary.alerts_raised} шинэ сэрэмжлүүлэг.`, "success");
+        loadDashboard();
+      } catch (err) {
+        SecApp.toast(err.message, "danger");
+      }
+    });
+  }
+
+  const initialDashboard = {{ initial_data | tojson if initial_data is defined else 'null' }};
+  if (initialDashboard) {
+    latestData = initialDashboard;
+    renderDashboard(initialDashboard);
+  } else {
+    loadDashboard();
+  }
+})();
+</script>
+{% endblock %}

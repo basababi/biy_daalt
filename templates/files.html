@@ -1,0 +1,395 @@
+{% extends "base.html" %}
+{% block title %}Файл менежмент ба Бүрэн бүтэн байдал{% endblock %}
+{% block header %}Файл Менежмент ба SHA-256 Бүрэн Бүтэн Байдал{% endblock %}
+
+{% block content %}
+<div class="greeting-row">
+  <h1 class="greeting-title">Файл менежмент, <span class="muted-name">SHA-256 Baseline</span></h1>
+</div>
+<div class="card" style="margin-bottom:18px;">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Хяналтын хавтас дахь файлууд (watched/)</h2>
+      <div class="card-subtitle">SHA-256 хэш тулгалт, бодит цагийн өөрчлөлтийн статус болон тусгаарлалт</div>
+    </div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      {% if has_perm('run_integrity_scan') %}
+        <button class="btn btn-primary btn-sm" id="btn-scan-files" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          Бүрэн скан хийх
+        </button>
+      {% endif %}
+      {% if has_perm('manage_files') %}
+        <button class="btn btn-success btn-sm" id="btn-new-file" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Шинэ файл / Туршилт
+        </button>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="toolbar" style="justify-content:space-between;">
+    <div class="chip-group" id="file-chips">
+      <button class="chip active" data-st="ALL" type="button">Бүгд</button>
+      <button class="chip" data-st="MATCHED" type="button">MATCHED</button>
+      <button class="chip" data-st="MODIFIED" type="button">MODIFIED</button>
+      <button class="chip" data-st="UNTRACKED" type="button">UNTRACKED</button>
+      <button class="chip" data-st="MISSING" type="button">MISSING</button>
+      <button class="chip" data-st="QUARANTINED" type="button">QUARANTINED</button>
+    </div>
+    <input class="form-control" id="file-search" type="text" placeholder="Файлын зам хайх..." style="min-width:240px;">
+  </div>
+
+  {% if has_perm('manage_files') %}
+  <label id="dropzone" class="dropzone" style="display:block; margin-bottom:16px;">
+    <input type="file" id="upload-input" style="display:none;">
+    <div style="font-weight:600; color:var(--accent); display:inline-flex; align-items:center; gap:7px;">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      Энд файл чирж тавих эсвэл дарж байршуулах
+    </div>
+    <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">Байршуулсан файлыг Watchdog ба RiskEngine автоматаар шалгана</div>
+  </label>
+  {% endif %}
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Файлын зам</th>
+          <th>Хэмжээ</th>
+          <th>Төлөв</th>
+          <th>Одоогийн SHA-256</th>
+          <th>Батлагдсан SHA-256</th>
+          <th>Батласан</th>
+          <th>Үйлдэл</th>
+        </tr>
+      </thead>
+      <tbody id="files-tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Тусгаарласан файлууд (Quarantine Vault)</h2>
+      <div class="card-subtitle">Сэжигтэй файлуудыг аюулгүй .quar нэрээр тусгаарлан хадгална</div>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Тусгаарлагдсан файл</th><th>Хэмжээ</th><th>Үйлдэл</th></tr>
+      </thead>
+      <tbody id="quarantine-tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- File Create/Edit Modal -->
+<div class="modal-backdrop" id="file-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 class="card-title" id="file-modal-title">Шинэ файл үүсгэх</h3>
+      <button class="btn btn-sm btn-ghost" id="close-file-modal" type="button">✕</button>
+    </div>
+
+    <div id="scenario-presets" style="margin-bottom:14px;">
+      <div class="form-label">Түргэн туршилтын загварууд (1 товшилтоор бөглөх):</div>
+      <div class="chip-group">
+        <button class="chip" type="button" data-preset="normal">Хэвийн баримт (.txt)</button>
+        <button class="chip" type="button" data-preset="ps1">Сэжигтэй скрипт (.ps1)</button>
+        <button class="chip" type="button" data-preset="double">Давхар өргөтгөл (.pdf.exe)</button>
+        <button class="chip" type="button" data-preset="env">Эмзэг файл (.env)</button>
+      </div>
+    </div>
+
+    <div id="modal-readonly-notice" class="alert-box alert-ok" style="display:none; margin-bottom:12px;">
+      Энэ нь бинар / Office файл тул зөвхөн уншиж шалгах горимоор нээгдлээ (засвар хийж гэмтээхээс хамгаалав).
+    </div>
+
+    <div class="form-group">
+      <label class="form-label">Файлын зам (watched хавтас дотор)</label>
+      <input class="form-control mono" id="modal-file-path" placeholder="Жишээ: test_doc.txt эсвэл subdir/notes.md">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Агуулга</label>
+      <textarea class="form-control mono" id="modal-file-content" rows="8" placeholder="Файлын агуулга..."></textarea>
+    </div>
+    <div id="modal-baseline-row" class="form-group" style="display:flex; align-items:center; gap:10px;">
+      <label class="switch">
+        <input type="checkbox" id="modal-approve-baseline">
+        <span class="slider"></span>
+      </label>
+      <label for="modal-approve-baseline" style="font-size:13px;">Шууд батлагдсан суурь (Baseline) болгон бүртгэх</label>
+    </div>
+    <div style="display:flex; justify-content:flex-end; gap:10px;">
+      <a class="btn" id="modal-download-btn" href="#" style="display:none;">Татах</a>
+      <button class="btn" id="cancel-file-modal" type="button">Хаах</button>
+      <button class="btn btn-primary" id="save-file-modal" type="button">Хадгалах</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const CAN_MANAGE = {{ 'true' if has_perm('manage_files') else 'false' }};
+  const CAN_BASELINE = {{ 'true' if has_perm('update_baseline') else 'false' }};
+  const CAN_QUAR = {{ 'true' if has_perm('quarantine_files') else 'false' }};
+  let allFiles = [];
+  let activeStatus = "ALL";
+
+  async function loadFiles() {
+    try {
+      const data = await SecApp.api("/api/files");
+      allFiles = data.files;
+      updateChipCounts();
+      renderFiles();
+      renderQuarantine(data.quarantine);
+    } catch (err) {
+      SecApp.toast(err.message, "danger");
+    }
+  }
+
+  function updateChipCounts() {
+    const counts = { ALL: allFiles.length, MATCHED: 0, MODIFIED: 0, UNTRACKED: 0, MISSING: 0, QUARANTINED: 0 };
+    allFiles.forEach((f) => { if (counts[f.status] !== undefined) counts[f.status]++; });
+    document.querySelectorAll("#file-chips .chip").forEach((ch) => {
+      const st = ch.getAttribute("data-st");
+      const base = st === "ALL" ? "Бүгд" : st;
+      ch.textContent = `${base} (${counts[st] || 0})`;
+    });
+  }
+
+  function hashPill(h) {
+    if (!h) return `<span style="color:var(--text-muted);">-</span>`;
+    return `<span class="copy-pill mono" data-copy="${SecApp.escapeHtml(h)}" title="Бүтэн SHA-256 хуулах: ${SecApp.escapeHtml(h)}">${SecApp.escapeHtml(h.slice(0, 12))}…</span>`;
+  }
+
+  function renderFiles() {
+    const q = (document.getElementById("file-search").value || "").toLowerCase();
+    const filtered = allFiles.filter((f) => {
+      if (activeStatus !== "ALL" && f.status !== activeStatus) return false;
+      if (q && !f.relative_path.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    const tbody = document.getElementById("files-tbody");
+    tbody.innerHTML = filtered.map((f) => {
+      const existsOnDisk = f.current_sha256 !== null;
+      const pAttr = `data-path="${SecApp.escapeHtml(f.relative_path)}"`;
+      let actions = "";
+      if (existsOnDisk) actions += `<button class="btn btn-sm" data-action="view" ${pAttr}>Харах/Засах</button> `;
+      if (CAN_BASELINE && existsOnDisk && f.status !== "MATCHED") {
+        actions += `<button class="btn btn-sm btn-success" data-action="baseline" ${pAttr}>Baseline батлах</button> `;
+      }
+      if (CAN_QUAR && existsOnDisk) actions += `<button class="btn btn-sm btn-warning" data-action="quarantine" ${pAttr}>Тусгаарлах</button> `;
+      if (CAN_MANAGE && existsOnDisk) actions += `<button class="btn btn-sm btn-danger" data-action="delete" ${pAttr}>Устгах</button>`;
+      return `<tr>
+        <td class="mono"><strong>${SecApp.escapeHtml(f.relative_path)}</strong></td>
+        <td class="tabular">${f.file_size} B</td>
+        <td>${SecApp.badge(f.status)}</td>
+        <td>${hashPill(f.current_sha256)}</td>
+        <td>${hashPill(f.baseline_sha256)}</td>
+        <td>${SecApp.escapeHtml(f.approved_by)}</td>
+        <td style="white-space:nowrap;">${actions || "-"}</td>
+      </tr>`;
+    }).join("") || `<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">Шүүлтэд тохирох файл олдсонгүй.</td></tr>`;
+  }
+
+  function renderQuarantine(items) {
+    const qBody = document.getElementById("quarantine-tbody");
+    qBody.innerHTML = items.map((q) => `<tr>
+      <td class="mono">${SecApp.escapeHtml(q.filename)}</td>
+      <td class="tabular">${q.size} B</td>
+      <td>${CAN_QUAR ? `<button class="btn btn-sm btn-primary" data-action="restore" data-name="${SecApp.escapeHtml(q.filename)}">Сэргээх</button>` : "-"}</td>
+    </tr>`).join("") || `<tr><td colspan="3" style="text-align:center; color:var(--text-muted); padding:20px;">Тусгаарлагдсан файл алга.</td></tr>`;
+  }
+
+  const modal = document.getElementById("file-modal");
+  const openModal = (title, pathVal, contentVal, lockPath, editable = true) => {
+    document.getElementById("file-modal-title").textContent = title;
+    const pEl = document.getElementById("modal-file-path");
+    const cEl = document.getElementById("modal-file-content");
+    const roNotice = document.getElementById("modal-readonly-notice");
+    const baseRow = document.getElementById("modal-baseline-row");
+    const dlBtn = document.getElementById("modal-download-btn");
+
+    pEl.value = pathVal;
+    pEl.readOnly = !!lockPath;
+    cEl.value = contentVal;
+    cEl.readOnly = !editable;
+    roNotice.style.display = editable ? "none" : "block";
+    baseRow.style.display = editable && CAN_MANAGE ? "flex" : "none";
+    document.getElementById("scenario-presets").style.display = lockPath ? "none" : "block";
+    document.getElementById("modal-approve-baseline").checked = false;
+    document.getElementById("save-file-modal").style.display = (CAN_MANAGE && editable) ? "inline-flex" : "none";
+    if (lockPath && pathVal) {
+      dlBtn.href = `/api/files/download?path=${encodeURIComponent(pathVal)}`;
+      dlBtn.style.display = "inline-flex";
+    } else {
+      dlBtn.style.display = "none";
+    }
+    modal.classList.add("open");
+  };
+
+  document.querySelectorAll("#scenario-presets .chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const p = btn.getAttribute("data-preset");
+      if (p === "normal") {
+        document.getElementById("modal-file-path").value = "demo_note.txt";
+        document.getElementById("modal-file-content").value = "SecFileGuard demo verified text document.";
+      } else if (p === "ps1") {
+        document.getElementById("modal-file-path").value = "demo_script.ps1";
+        document.getElementById("modal-file-content").value = "Write-Host 'Security detection probe'";
+      } else if (p === "double") {
+        document.getElementById("modal-file-path").value = "invoice.pdf.exe";
+        document.getElementById("modal-file-content").value = "Simulated double extension threat";
+      } else if (p === "env") {
+        document.getElementById("modal-file-path").value = ".env";
+        document.getElementById("modal-file-content").value = "APP_ENV=lab_test_only";
+      }
+    });
+  });
+
+  document.getElementById("file-chips").addEventListener("click", (e) => {
+    const ch = e.target.closest(".chip");
+    if (!ch) return;
+    document.querySelectorAll("#file-chips .chip").forEach((c) => c.classList.remove("active"));
+    ch.classList.add("active");
+    activeStatus = ch.getAttribute("data-st");
+    renderFiles();
+  });
+
+  document.getElementById("files-tbody").addEventListener("click", async (e) => {
+    const copyEl = e.target.closest(".copy-pill");
+    if (copyEl) {
+      SecApp.copyText(copyEl.getAttribute("data-copy"), "SHA-256 хуулагдлаа");
+      return;
+    }
+    const btn = e.target.closest("button[data-action]");
+    if (!btn) return;
+    const action = btn.getAttribute("data-action");
+    const relPath = btn.getAttribute("data-path");
+    try {
+      if (action === "view") {
+        const res = await SecApp.api(`/api/files/content?path=${encodeURIComponent(relPath)}`);
+        const title = (!res.editable)
+          ? `Файл шалгах (Зөвхөн унших): ${relPath}`
+          : (CAN_MANAGE ? `Файл засах: ${relPath}` : `Файл унших: ${relPath}`);
+        openModal(title, res.relative_path, res.content, true, !!res.editable);
+      } else if (action === "baseline") {
+        await SecApp.api("/api/files/baseline", { method: "POST", body: JSON.stringify({ relative_path: relPath }) });
+        SecApp.toast(`Baseline батлагдлаа: ${relPath}`, "success");
+        loadFiles();
+      } else if (action === "quarantine") {
+        if (!confirm(`'${relPath}' файлыг тусгаарлах уу?`)) return;
+        await SecApp.api("/api/files/quarantine", { method: "POST", body: JSON.stringify({ relative_path: relPath }) });
+        SecApp.toast(`Тусгаарлагдлаа: ${relPath}`, "success");
+        loadFiles();
+      } else if (action === "delete") {
+        if (!confirm(`'${relPath}' файлыг устгах уу?`)) return;
+        await SecApp.api("/api/files/delete", { method: "POST", body: JSON.stringify({ relative_path: relPath }) });
+        SecApp.toast(`Устгагдлаа: ${relPath}`, "success");
+        setTimeout(loadFiles, 500);
+      }
+    } catch (err) { SecApp.toast(err.message, "danger"); }
+  });
+
+  document.getElementById("quarantine-tbody").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-action='restore']");
+    if (!btn) return;
+    const fname = btn.getAttribute("data-name");
+    try {
+      await SecApp.api("/api/files/restore", { method: "POST", body: JSON.stringify({ filename: fname }) });
+      SecApp.toast(`Файл сэргээгдлээ: ${fname}`, "success");
+      loadFiles();
+    } catch (err) { SecApp.toast(err.message, "danger"); }
+  });
+
+  document.getElementById("file-search").addEventListener("input", renderFiles);
+  document.getElementById("close-file-modal").addEventListener("click", () => modal.classList.remove("open"));
+  document.getElementById("cancel-file-modal").addEventListener("click", () => modal.classList.remove("open"));
+
+  const newBtn = document.getElementById("btn-new-file");
+  if (newBtn) newBtn.addEventListener("click", () => openModal("Шинэ файл үүсгэх / Турших", "", "", false));
+
+  const saveBtn = document.getElementById("save-file-modal");
+  if (saveBtn) {
+    saveBtn.addEventListener("click", async () => {
+      try {
+        await SecApp.api("/api/files/create", {
+          method: "POST",
+          body: JSON.stringify({
+            relative_path: document.getElementById("modal-file-path").value.trim(),
+            content: document.getElementById("modal-file-content").value,
+            approve_baseline: document.getElementById("modal-approve-baseline").checked,
+          }),
+        });
+        modal.classList.remove("open");
+        SecApp.toast("Файл амжилттай хадгалагдлаа.", "success");
+        setTimeout(loadFiles, 500);
+      } catch (err) { SecApp.toast(err.message, "danger"); }
+    });
+  }
+
+  const scanBtn = document.getElementById("btn-scan-files");
+  if (scanBtn) {
+    scanBtn.addEventListener("click", async () => {
+      try {
+        const res = await SecApp.api("/api/files/scan", { method: "POST", body: "{}" });
+        SecApp.toast(`Скан дууслаа (${res.summary.scanned_files} файл, ${res.summary.modified} өөрчлөлт).`, "success");
+        loadFiles();
+      } catch (err) { SecApp.toast(err.message, "danger"); }
+    });
+  }
+
+  async function uploadSingleFile(file) {
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    try {
+      await SecApp.api("/api/files/upload", { method: "POST", body: fd });
+      SecApp.toast(`Байршуулагдлаа: ${file.name}`, "success");
+      setTimeout(loadFiles, 500);
+    } catch (err) { SecApp.toast(err.message, "danger"); }
+  }
+
+  const upInput = document.getElementById("upload-input");
+  const dz = document.getElementById("dropzone");
+  if (upInput) {
+    upInput.addEventListener("change", (e) => {
+      uploadSingleFile(e.target.files[0]);
+      e.target.value = "";
+    });
+  }
+  if (dz) {
+    dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("dragover"); });
+    dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+    dz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dz.classList.remove("dragover");
+      if (e.dataTransfer.files.length) uploadSingleFile(e.dataTransfer.files[0]);
+    });
+  }
+
+  let filesTimer = null;
+  window.addEventListener("secmon:file_event", () => {
+    clearTimeout(filesTimer);
+    filesTimer = setTimeout(loadFiles, 350);
+  });
+
+  const initialFiles = {{ initial_data | tojson if initial_data is defined else 'null' }};
+  if (initialFiles) {
+    allFiles = initialFiles.files;
+    updateChipCounts();
+    renderFiles();
+    renderQuarantine(initialFiles.quarantine);
+  } else {
+    loadFiles();
+  }
+})();
+</script>
+{% endblock %}

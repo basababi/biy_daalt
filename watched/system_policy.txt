@@ -1,0 +1,2 @@
+SecFileGuard Security Policy v1.0
+All critical configuration files are monitored via SHA-256 baseline.

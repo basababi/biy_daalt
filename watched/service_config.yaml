@@ -1,0 +1,3 @@
+service: secfileguard
+tls: enabled
+audit_chain: sha256

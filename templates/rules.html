@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Эрсдэлийн дүрэм{% endblock %}
+{% block header %}Аюулгүй Байдлын Эрсдэл Илрүүлэх Дүрэм ба Бодлого{% endblock %}
+
+{% block content %}
+<div class="greeting-row">
+  <h1 class="greeting-title">Эрсдэлийн дүрэм ба <span class="muted-name">Бодлого</span></h1>
+</div>
+<div class="row cols-2">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Идэвхтэй илрүүлэлтийн дүрмүүд</h2>
+        <div class="card-subtitle">Дүрэм бүрийг нэг товшилтоор идэвхжүүлж эсвэл унтраана</div>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Код ба Дүрэм</th><th>Түвшин</th><th>Идэвх</th></tr>
+        </thead>
+        <tbody id="rules-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Ерөнхий хамгаалалтын бодлого (config.json)</h2>
+        <div class="card-subtitle">Өргөтгөлийн allowlist болон Ransomware burst босго тохиргоо</div>
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Зөвшөөрөгдсөн өргөтгөлүүд (таслалаар тусгаарлана)</label>
+      <input class="form-control mono" id="pol-allowed">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Аюултай / сэжигтэй өргөтгөлүүд</label>
+      <input class="form-control mono" id="pol-suspicious">
+    </div>
+    <div class="row cols-3" style="margin-bottom:10px;">
+      <div class="form-group">
+        <label class="form-label">Burst босго (тоо)</label>
+        <input class="form-control tabular" type="number" id="pol-burst-count">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Burst хугацаа (сек)</label>
+        <input class="form-control tabular" type="number" id="pol-burst-win">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Дээд хэмжээ (MB)</label>
+        <input class="form-control tabular" type="number" id="pol-max-mb">
+      </div>
+    </div>
+    <div class="form-group" style="display:flex; align-items:center; justify-content:space-between; padding:10px 12px; background:var(--bg-elevated); border:1px solid var(--border-color); border-radius:10px;">
+      <label for="pol-offhours" style="font-size:13px; font-weight:500;">Ажлын бус цагийн үйлдлийг анхааруулах</label>
+      <label class="switch"><input type="checkbox" id="pol-offhours"><span class="slider"></span></label>
+    </div>
+    <div class="form-group" style="display:flex; align-items:center; justify-content:space-between; padding:10px 12px; background:var(--bg-elevated); border:1px solid var(--border-color); border-radius:10px;">
+      <label for="pol-autoquar" style="font-size:13px; font-weight:500;">CRITICAL файлыг автоматаар тусгаарлах (Auto-Quarantine)</label>
+      <label class="switch"><input type="checkbox" id="pol-autoquar"><span class="slider"></span></label>
+    </div>
+    <button class="btn btn-primary" id="btn-save-policy" type="button" style="width:100%;">Бодлогыг хадгалах</button>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  async function loadRules() {
+    try {
+      const res = await SecApp.api("/api/rules");
+      document.getElementById("rules-tbody").innerHTML = res.rules.map((r) => `<tr>
+        <td>
+          <div class="mono" style="font-size:11px; color:var(--accent);">${SecApp.escapeHtml(r.rule_code)}</div>
+          <strong>${SecApp.escapeHtml(r.name)}</strong>
+          <div style="font-size:12px; color:var(--text-muted);">${SecApp.escapeHtml(r.description)}</div>
+        </td>
+        <td>${SecApp.badge(r.severity)}</td>
+        <td>
+          <label class="switch">
+            <input type="checkbox" ${r.enabled ? "checked" : ""} data-rule-id="${r.id}">
+            <span class="slider"></span>
+          </label>
+        </td>
+      </tr>`).join("");
+
+      const d = res.detection;
+      document.getElementById("pol-allowed").value = (d.allowed_extensions || []).join(", ");
+      document.getElementById("pol-suspicious").value = (d.suspicious_extensions || []).join(", ");
+      document.getElementById("pol-burst-count").value = d.burst_threshold_count || 8;
+      document.getElementById("pol-burst-win").value = d.burst_window_seconds || 10;
+      document.getElementById("pol-max-mb").value = d.max_file_size_mb || 50;
+      document.getElementById("pol-offhours").checked = !!d.flag_off_hours;
+      document.getElementById("pol-autoquar").checked = !!d.auto_quarantine_critical;
+    } catch (err) { SecApp.toast(err.message, "danger"); }
+  }
+
+  document.getElementById("rules-tbody").addEventListener("change", async (e) => {
+    const chk = e.target.closest("input[data-rule-id]");
+    if (!chk) return;
+    try {
+      await SecApp.api(`/api/rules/${chk.getAttribute("data-rule-id")}`, {
+        method: "PUT",
+        body: JSON.stringify({ enabled: chk.checked }),
+      });
+      SecApp.toast("Дүрмийн төлөв шинэчлэгдлээ.", "success");
+    } catch (err) { SecApp.toast(err.message, "danger"); loadRules(); }
+  });
+
+  document.getElementById("btn-save-policy").addEventListener("click", async () => {
+    const splitList = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
+    try {
+      await SecApp.api("/api/policy", {
+        method: "PUT",
+        body: JSON.stringify({
+          allowed_extensions: splitList(document.getElementById("pol-allowed").value),
+          suspicious_extensions: splitList(document.getElementById("pol-suspicious").value),
+          burst_threshold_count: parseInt(document.getElementById("pol-burst-count").value, 10),
+          burst_window_seconds: parseInt(document.getElementById("pol-burst-win").value, 10),
+          max_file_size_mb: parseInt(document.getElementById("pol-max-mb").value, 10),
+          flag_off_hours: document.getElementById("pol-offhours").checked,
+          auto_quarantine_critical: document.getElementById("pol-autoquar").checked,
+        }),
+      });
+      SecApp.toast("Хамгаалалтын бодлого хадгалагдлаа.", "success");
+      loadRules();
+    } catch (err) { SecApp.toast(err.message, "danger"); }
+  });
+
+  loadRules();
+})();
+</script>
+{% endblock %}

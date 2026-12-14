@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+{% block title %}Сэрэмжлүүлэг{% endblock %}
+{% block header %}Аюулгүй Байдлын Сэрэмжлүүлэг (Incident Triage){% endblock %}
+
+{% block content %}
+<div class="greeting-row">
+  <h1 class="greeting-title">Аюулгүй байдлын <span class="muted-name">Сэрэмжлүүлэг</span></h1>
+</div>
+<div class="row cols-4">
+  <div class="card"><div class="card-subtitle" style="margin-bottom:6px;">Нээлттэй (OPEN)</div><div class="big-number tabular" id="al-open" style="color:var(--critical);">-</div></div>
+  <div class="card"><div class="card-subtitle" style="margin-bottom:6px;">CRITICAL</div><div class="big-number tabular" id="al-crit" style="color:var(--critical);">-</div></div>
+  <div class="card"><div class="card-subtitle" style="margin-bottom:6px;">Шалгаж байна</div><div class="big-number tabular" id="al-inv" style="color:var(--warning);">-</div></div>
+  <div class="card"><div class="card-subtitle" style="margin-bottom:6px;">Шийдвэрлэсэн</div><div class="big-number tabular" id="al-res" style="color:var(--accent);">-</div></div>
+</div>
+
+<div class="card">
+  <div class="toolbar" style="justify-content:space-between;">
+    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <select class="form-select" id="alert-status">
+        <option value="ALL">Бүх төлөв</option>
+        <option value="OPEN">OPEN</option>
+        <option value="INVESTIGATING">INVESTIGATING</option>
+        <option value="RESOLVED">RESOLVED</option>
+        <option value="FALSE_POSITIVE">FALSE_POSITIVE</option>
+      </select>
+      <select class="form-select" id="alert-severity">
+        <option value="ALL">Бүх түвшин</option>
+        <option value="CRITICAL">CRITICAL</option>
+        <option value="HIGH">HIGH</option>
+        <option value="MEDIUM">MEDIUM</option>
+        <option value="LOW">LOW</option>
+      </select>
+    </div>
+    <button class="btn btn-sm" id="btn-refresh-alerts" type="button">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+      Шинэчлэх
+    </button>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Огноо</th>
+          <th>Түвшин</th>
+          <th>Төлөв</th>
+          <th>Гарчиг ба Тайлбар</th>
+          <th>Файлын зам</th>
+          <th>Хариуцсан</th>
+          <th>Үйлдэл</th>
+        </tr>
+      </thead>
+      <tbody id="alerts-tbody"></tbody>
+    </table>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="alert-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 class="card-title">Сэрэмжлүүлэг шийдвэрлэх</h3>
+      <button class="btn btn-sm btn-ghost" id="close-alert-modal" type="button">✕</button>
+    </div>
+    <input type="hidden" id="edit-alert-id">
+    <div class="form-group">
+      <label class="form-label">Шинэ төлөв</label>
+      <select class="form-select" id="edit-alert-status">
+        <option value="INVESTIGATING">INVESTIGATING (Шалгаж байна)</option>
+        <option value="RESOLVED">RESOLVED (Шийдвэрлэсэн)</option>
+        <option value="FALSE_POSITIVE">FALSE_POSITIVE (Хуурамч дохио)</option>
+        <option value="OPEN">OPEN</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Шинжээчийн тэмдэглэл</label>
+      <textarea class="form-control" id="edit-alert-note" rows="4" placeholder="Авсан арга хэмжээ, дүгнэлт..."></textarea>
+    </div>
+    <div style="display:flex; justify-content:flex-end; gap:10px;">
+      <button class="btn btn-primary" id="save-alert-modal" type="button">Хадгалах</button>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const CAN_MANAGE = {{ 'true' if has_perm('manage_alerts') else 'false' }};
+  const CAN_QUAR = {{ 'true' if has_perm('quarantine_files') else 'false' }};
+  let alertsCache = [];
+
+  function renderAlerts(alerts) {
+    alertsCache = alerts || [];
+    document.getElementById("al-open").textContent = alertsCache.filter((a) => a.status === "OPEN").length;
+    document.getElementById("al-crit").textContent = alertsCache.filter((a) => a.severity === "CRITICAL").length;
+    document.getElementById("al-inv").textContent = alertsCache.filter((a) => a.status === "INVESTIGATING").length;
+    document.getElementById("al-res").textContent = alertsCache.filter((a) => a.status === "RESOLVED").length;
+
+    const tbody = document.getElementById("alerts-tbody");
+    tbody.innerHTML = alertsCache.map((a) => `<tr>
+      <td class="mono">#${a.id}</td>
+      <td class="mono" style="white-space:nowrap;">${SecApp.formatTime(a.created_at)}</td>
+      <td>${SecApp.badge(a.severity)}</td>
+      <td>${SecApp.badge(a.status)}</td>
+      <td>
+        <strong>${SecApp.escapeHtml(a.title)}</strong>
+        <div style="font-size:12px; color:var(--text-muted);">${SecApp.escapeHtml(a.description)}</div>
+        ${a.resolution_note ? `<div style="font-size:12px; color:var(--accent); margin-top:4px;">Тэмдэглэл: ${SecApp.escapeHtml(a.resolution_note)}</div>` : ""}
+      </td>
+      <td class="mono">${SecApp.escapeHtml(a.relative_path)}</td>
+      <td>${SecApp.escapeHtml(a.handled_by || "-")}</td>
+      <td style="white-space:nowrap;">
+        ${CAN_MANAGE ? `<button class="btn btn-sm btn-primary" data-action="inspect" data-id="${a.id}">Шалгах</button> ` : ""}
+        ${CAN_QUAR && a.relative_path && !a.relative_path.startsWith("user:") ? `<button class="btn btn-sm btn-warning" data-action="quar" data-path="${SecApp.escapeHtml(a.relative_path)}">Тусгаарлах</button>` : ""}
+      </td>
+    </tr>`).join("") || `<tr><td colspan="8" style="text-align:center; color:var(--text-muted); padding:24px;">Сэрэмжлүүлэг алга.</td></tr>`;
+  }
+
+  async function loadAlerts() {
+    const st = document.getElementById("alert-status").value;
+    const sev = document.getElementById("alert-severity").value;
+    try {
+      const res = await SecApp.api(`/api/alerts?status=${st}&severity=${sev}`);
+      renderAlerts(res.alerts);
+    } catch (err) { SecApp.toast(err.message, "danger"); }
+  }
+
+  const modal = document.getElementById("alert-modal");
+  document.getElementById("alerts-tbody").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-action]");
+    if (!btn) return;
+    const act = btn.getAttribute("data-action");
+    if (act === "inspect") {
+      const id = Number(btn.getAttribute("data-id"));
+      const al = alertsCache.find((x) => x.id === id);
+      if (al) {
+        document.getElementById("edit-alert-id").value = al.id;
+        document.getElementById("edit-alert-status").value = al.status;
+        document.getElementById("edit-alert-note").value = al.resolution_note || "";
+        modal.classList.add("open");
+      }
+    } else if (act === "quar") {
+      const relPath = btn.getAttribute("data-path");
+      if (!confirm(`'${relPath}' файлыг тусгаарлах уу?`)) return;
+      try {
+        await SecApp.api("/api/files/quarantine", { method: "POST", body: JSON.stringify({ relative_path: relPath }) });
+        SecApp.toast(`Тусгаарлагдлаа: ${relPath}`, "success");
+      } catch (err) { SecApp.toast(err.message, "danger"); }
+    }
+  });
+
+  document.getElementById("close-alert-modal").addEventListener("click", () => modal.classList.remove("open"));
+  document.getElementById("save-alert-modal").addEventListener("click", async () => {
+    const id = document.getElementById("edit-alert-id").value;
+    try {
+      await SecApp.api(`/api/alerts/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status: document.getElementById("edit-alert-status").value,
+          resolution_note: document.getElementById("edit-alert-note").value,
+        }),
+      });
+      modal.classList.remove("open");
+      SecApp.toast("Сэрэмжлүүлгийн төлөв шинэчлэгдлээ.", "success");
+      loadAlerts();
+    } catch (err) { SecApp.toast(err.message, "danger"); }
+  });
+
+  document.getElementById("alert-status").addEventListener("change", loadAlerts);
+  document.getElementById("alert-severity").addEventListener("change", loadAlerts);
+  document.getElementById("btn-refresh-alerts").addEventListener("click", loadAlerts);
+  window.addEventListener("secmon:security_alert", loadAlerts);
+  const initialAlerts = {{ initial_data | tojson if initial_data is defined else 'null' }};
+  if (initialAlerts) {
+    renderAlerts(initialAlerts.alerts);
+  } else {
+    loadAlerts();
+  }
+})();
+</script>
+{% endblock %}

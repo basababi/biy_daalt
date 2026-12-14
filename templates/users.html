@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block title %}Хэрэглэгч ба RBAC{% endblock %}
+{% block header %}Хэрэглэгчийн Эрхийн Удирдлага (RBAC){% endblock %}
+
+{% block content %}
+<div class="greeting-row">
+  <h1 class="greeting-title">Хэрэглэгчийн <span class="muted-name">Эрхийн Удирдлага (RBAC)</span></h1>
+</div>
+<div class="row cols-2-1">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Бүртгэлтэй хэрэглэгчид</h2>
+        <div class="card-subtitle">Нууц үг bcrypt-ээр хэшлэгдэж, эрхийн түвшингээр тусгаарлагдана</div>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Хэрэглэгч</th><th>Нэр / Имэйл</th><th>Эрх (Role)</th><th>Төлөв</th><th>Үйлдэл</th></tr>
+        </thead>
+        <tbody id="users-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2 class="card-title">Шинэ хэрэглэгч нэмэх</h2>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Хэрэглэгчийн нэр</label>
+      <input class="form-control" id="new-username" placeholder="soc_user">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Бүтэн нэр</label>
+      <input class="form-control" id="new-fullname" placeholder="Бат-Эрдэнэ">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Имэйл</label>
+      <input class="form-control" id="new-email" placeholder="user@secfileguard.local">
+    </div>
+    <div class="form-group">
+      <label class="form-label">Эрхийн түвшин (RBAC)</label>
+      <select class="form-select" id="new-role">
+        <option value="viewer">viewer (Зөвхөн унших)</option>
+        <option value="analyst">analyst (Шинжээч — хянах, тусгаарлах, тайлан)</option>
+        <option value="admin">admin (Бүрэн эрх)</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Нууц үг (8+ тэмдэгт, том/жижиг үсэг + тоо)</label>
+      <input class="form-control" type="password" id="new-password">
+    </div>
+    <button class="btn btn-primary" id="btn-create-user" type="button" style="width:100%;">Хэрэглэгч үүсгэх</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h2 class="card-title">RBAC Эрхийн Матриц</h2></div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Үйлдэл / Эрх</th><th>ADMIN</th><th>ANALYST</th><th>VIEWER</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Хяналтын самбар, лог, аудит гинж шалгах</td><td><span class="badge badge-success">Зөвшөөрөгдсөн</span></td><td><span class="badge badge-success">Зөвшөөрөгдсөн</span></td><td><span class="badge badge-success">Зөвшөөрөгдсөн</span></td></tr>
+        <tr><td>Файл үүсгэх, засах, устгах, baseline батлах, тусгаарлах</td><td><span class="badge badge-success">Зөвшөөрөгдсөн</span></td><td><span class="badge badge-success">Зөвшөөрөгдсөн</span></td><td><span class="badge badge-failed">Хязгаарлагдсан</span></td></tr>
+        <tr><td>Сэрэмжлүүлэг шийдвэрлэх, тайлан экспортлох</td><td><span class="badge badge-success">Зөвшөөрөгдсөн</span></td><td><span class="badge badge-success">Зөвшөөрөгдсөн</span></td><td><span class="badge badge-failed">Хязгаарлагдсан</span></td></tr>
+        <tr><td>Эрсдэлийн дүрэм, бодлого өөрчлөх</td><td><span class="badge badge-success">Зөвшөөрөгдсөн</span></td><td><span class="badge badge-failed">Хязгаарлагдсан</span></td><td><span class="badge badge-failed">Хязгаарлагдсан</span></td></tr>
+        <tr><td>Хэрэглэгч нэмэх, эрх солих, түгжээ тайлах</td><td><span class="badge badge-success">Зөвшөөрөгдсөн</span></td><td><span class="badge badge-failed">Хязгаарлагдсан</span></td><td><span class="badge badge-failed">Хязгаарлагдсан</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  async function loadUsers() {
+    try {
+      const res = await SecApp.api("/api/users");
+      document.getElementById("users-tbody").innerHTML = res.users.map((u) => {
+        const init = (u.username || "U").slice(0, 2).toUpperCase();
+        return `<tr>
+          <td>
+            <div style="display:flex; align-items:center; gap:9px;">
+              <div class="avatar-circle">${SecApp.escapeHtml(init)}</div>
+              <strong class="mono">${SecApp.escapeHtml(u.username)}</strong>
+            </div>
+          </td>
+          <td>${SecApp.escapeHtml(u.full_name)}<br><span style="font-size:11px; color:var(--text-muted);">${SecApp.escapeHtml(u.email)}</span></td>
+          <td>
+            <select class="form-select" style="width:auto;" data-role-uid="${u.id}">
+              ${res.roles.map((r) => `<option value="${r}" ${u.role === r ? "selected" : ""}>${r}</option>`).join("")}
+            </select>
+          </td>
+          <td>${u.is_active ? `<span class="badge badge-success">Идэвхтэй</span>` : `<span class="badge badge-failed">Хаагдсан</span>`}</td>
+          <td>
+            <button class="btn btn-sm" data-toggle-uid="${u.id}" data-next="${!u.is_active}">${u.is_active ? "Хаах" : "Нээх"}</button>
+          </td>
+        </tr>`;
+      }).join("");
+    } catch (err) { SecApp.toast(err.message, "danger"); }
+  }
+
+  document.getElementById("users-tbody").addEventListener("change", async (e) => {
+    const sel = e.target.closest("select[data-role-uid]");
+    if (!sel) return;
+    try {
+      await SecApp.api(`/api/users/${sel.getAttribute("data-role-uid")}`, {
+        method: "PATCH",
+        body: JSON.stringify({ role: sel.value }),
+      });
+      SecApp.toast("Хэрэглэгчийн эрх шинэчлэгдлээ.", "success");
+      loadUsers();
+    } catch (err) { SecApp.toast(err.message, "danger"); loadUsers(); }
+  });
+
+  document.getElementById("users-tbody").addEventListener("click", async (e) => {
+    const btn = e.target.closest("button[data-toggle-uid]");
+    if (!btn) return;
+    try {
+      await SecApp.api(`/api/users/${btn.getAttribute("data-toggle-uid")}`, {
+        method: "PATCH",
+        body: JSON.stringify({ is_active: btn.getAttribute("data-next") === "true" }),
+      });
+      SecApp.toast("Хэрэглэгчийн төлөв шинэчлэгдлээ.", "success");
+      loadUsers();
+    } catch (err) { SecApp.toast(err.message, "danger"); }
+  });
+
+  document.getElementById("btn-create-user").addEventListener("click", async () => {
+    try {
+      await SecApp.api("/api/users", {
+        method: "POST",
+        body: JSON.stringify({
+          username: document.getElementById("new-username").value.trim(),
+          full_name: document.getElementById("new-fullname").value.trim(),
+          email: document.getElementById("new-email").value.trim(),
+          role: document.getElementById("new-role").value,
+          password: document.getElementById("new-password").value,
+        }),
+      });
+      SecApp.toast("Шинэ хэрэглэгч амжилттай бүртгэгдлээ.", "success");
+      document.getElementById("new-username").value = "";
+      document.getElementById("new-password").value = "";
+      loadUsers();
+    } catch (err) { SecApp.toast(err.message, "danger"); }
+  });
+
+  loadUsers();
+})();
+</script>
+{% endblock %}

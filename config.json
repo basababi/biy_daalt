@@ -1,0 +1,55 @@
+{
+  "app_name": "SecFileGuard — Системийн Файл Менежмент ба Аюулгүй Байдлын Хяналтын Систем",
+  "server": {
+    "host": "0.0.0.0",
+    "port": 8443,
+    "use_https": true,
+    "cert_file": "certs/server.crt",
+    "key_file": "certs/server.key",
+    "database_path": "database.db",
+    "session_timeout_minutes": 60,
+    "max_failed_logins": 5,
+    "lockout_minutes": 10
+  },
+  "agent": {
+    "agent_id": "agent-local-01",
+    "server_url": "https://127.0.0.1:8443",
+    "watch_dir": "watched",
+    "quarantine_dir": "quarantine",
+    "observer_mode": "auto",
+    "poll_interval_seconds": 1.0,
+    "debounce_seconds": 0.5,
+    "heartbeat_interval_seconds": 15,
+    "request_timeout_seconds": 5,
+    "retry_attempts": 3,
+    "buffer_file": "logs/agent_buffer.jsonl",
+    "tls_verify": false
+  },
+  "detection": {
+    "allowed_extensions": [
+      ".txt", ".md", ".csv", ".json", ".log", ".pdf", ".docx", ".xlsx", ".png", ".jpg", ".yaml", ".yml"
+    ],
+    "suspicious_extensions": [
+      ".exe", ".dll", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".sh", ".py", ".php", ".scr", ".msi", ".jar", ".hta"
+    ],
+    "sensitive_patterns": [
+      ".env", "secret", "password", "passwd", "shadow", "id_rsa", ".pem", ".key", ".pfx", "credentials", "token", ".htaccess"
+    ],
+    "ignored_patterns": [
+      "~$", ".tmp", ".swp", ".swx", ".part", ".crdownload", "__pycache__"
+    ],
+    "max_file_size_mb": 50,
+    "burst_threshold_count": 8,
+    "burst_window_seconds": 10,
+    "work_hours_start": 6,
+    "work_hours_end": 23,
+    "flag_off_hours": false,
+    "auto_quarantine_critical": false
+  },
+  "logging": {
+    "logs_dir": "logs",
+    "reports_dir": "reports",
+    "max_log_bytes": 5242880,
+    "backup_count": 5
+  }
+}

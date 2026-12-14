@@ -1,0 +1,195 @@
+{% extends "base.html" %}
+{% block title %}Лог ба Аудит{% endblock %}
+{% block header %}Системийн Лог Бүртгэл ба Криптограф Аудит{% endblock %}
+
+{% block content %}
+<div class="greeting-row">
+  <h1 class="greeting-title">Лог бүртгэл ба <span class="muted-name">Криптограф Аудит</span></h1>
+</div>
+<div class="card">
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="events-tab" type="button">Файлын үйлдлийн лог</button>
+    <button class="tab-btn" data-tab="audit-tab" type="button">Хэш гинжин аудит лог</button>
+  </div>
+
+  <div id="events-tab">
+    <div class="toolbar">
+      <input class="form-control" id="ev-q" placeholder="Замаар хайх..." style="min-width:220px;">
+      <select class="form-select" id="ev-type">
+        <option value="all">Бүх үйлдэл</option>
+        <option value="created">created</option>
+        <option value="modified">modified</option>
+        <option value="deleted">deleted</option>
+        <option value="moved">moved</option>
+        <option value="integrity_scan">integrity_scan</option>
+        <option value="quarantined">quarantined</option>
+      </select>
+      <select class="form-select" id="ev-risk">
+        <option value="ALL">Бүх эрсдэл</option>
+        <option value="CRITICAL">CRITICAL</option>
+        <option value="HIGH">HIGH</option>
+        <option value="MEDIUM">MEDIUM</option>
+        <option value="LOW">LOW</option>
+      </select>
+      <button class="btn btn-sm" id="btn-ev-refresh" type="button">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        Шинэчлэх
+      </button>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Цаг</th>
+            <th>Агент</th>
+            <th>Үйлдэл</th>
+            <th>Файлын зам</th>
+            <th>Эрсдэл</th>
+            <th>SHA-256 (өмнө → дараа)</th>
+            <th>Дэлгэрэнгүй</th>
+          </tr>
+        </thead>
+        <tbody id="events-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div id="audit-tab" style="display:none;">
+    <div class="toolbar" style="justify-content:space-between;">
+      <div style="font-size:13px; color:var(--text-muted);">
+        Мөр бүр өмнөх бичлэгийн SHA-256 хэштэй холбогдсон тул логийг дур мэдэн засах боломжгүй.
+      </div>
+      <button class="btn btn-primary btn-sm" id="btn-verify-audit" type="button">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+        Аудит гинжийг шалгах (Verify Chain)
+      </button>
+    </div>
+    <div id="audit-chain-visual" class="chain-nodes" style="margin-bottom:12px;"></div>
+    <div id="audit-verify-banner" style="display:none;" class="alert-box"></div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Цаг</th>
+            <th>Хэрэглэгч (Эрх)</th>
+            <th>IP</th>
+            <th>Үйлдэл</th>
+            <th>Зорилт</th>
+            <th>Төлөв</th>
+            <th>Entry Hash</th>
+          </tr>
+        </thead>
+        <tbody id="audit-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const target = btn.getAttribute("data-tab");
+      document.getElementById("events-tab").style.display = target === "events-tab" ? "block" : "none";
+      document.getElementById("audit-tab").style.display = target === "audit-tab" ? "block" : "none";
+      if (target === "audit-tab") loadAudit();
+    });
+  });
+
+  function shortPair(b, a) {
+    return `${b ? b.slice(0, 8) : "-"} → ${a ? a.slice(0, 8) : "-"}`;
+  }
+
+  function renderEvents(events) {
+    document.getElementById("events-tbody").innerHTML = (events || []).map((e) => `<tr>
+      <td class="mono">#${e.id}</td>
+      <td class="mono" style="white-space:nowrap;">${SecApp.formatTime(e.timestamp)}</td>
+      <td class="mono">${SecApp.escapeHtml(e.agent_id)}</td>
+      <td><span class="badge badge-info">${SecApp.escapeHtml(e.event_type)}</span></td>
+      <td class="mono">${SecApp.escapeHtml(e.relative_path)}</td>
+      <td style="white-space:nowrap;">${SecApp.badge(e.risk_level)} <span class="mono">${e.risk_score}</span></td>
+      <td class="mono">${shortPair(e.sha256_before, e.sha256_after)}</td>
+      <td style="font-size:12.5px;">${SecApp.escapeHtml(e.details)}</td>
+    </tr>`).join("") || `<tr><td colspan="8" style="text-align:center; color:var(--text-muted); padding:24px;">Бичлэг олдсонгүй.</td></tr>`;
+  }
+
+  async function loadEvents() {
+    const q = encodeURIComponent(document.getElementById("ev-q").value.trim());
+    const t = document.getElementById("ev-type").value;
+    const r = document.getElementById("ev-risk").value;
+    try {
+      const res = await SecApp.api(`/api/events?q=${q}&event_type=${t}&risk_level=${r}`);
+      renderEvents(res.events);
+    } catch (err) { SecApp.toast(err.message, "danger"); }
+  }
+
+  async function loadAudit() {
+    try {
+      const res = await SecApp.api("/api/audit");
+      const chainBox = document.getElementById("audit-chain-visual");
+      const recent = res.audit_logs.slice(0, 5).reverse();
+      chainBox.innerHTML = `<div class="chain-node mono">GENESIS</div>` + recent.map((a) =>
+        `<span class="chain-arrow">→</span><div class="chain-node mono">#${a.id} ${SecApp.escapeHtml(a.action)} <span style="color:var(--accent);">${a.entry_hash.slice(0, 8)}</span></div>`
+      ).join("");
+
+      document.getElementById("audit-tbody").innerHTML = res.audit_logs.map((a) => `<tr>
+        <td class="mono">#${a.id}</td>
+        <td class="mono" style="white-space:nowrap;">${SecApp.formatTime(a.timestamp)}</td>
+        <td><strong>${SecApp.escapeHtml(a.actor_username)}</strong> ${SecApp.badge(a.actor_role)}</td>
+        <td class="mono">${SecApp.escapeHtml(a.ip_address)}</td>
+        <td class="mono">${SecApp.escapeHtml(a.action)}</td>
+        <td class="mono">${SecApp.escapeHtml(a.target)}</td>
+        <td>${SecApp.badge(a.status)}</td>
+        <td><span class="copy-pill mono" data-copy="${SecApp.escapeHtml(a.entry_hash)}" title="Хуулах">${SecApp.escapeHtml(a.entry_hash.slice(0, 12))}…</span></td>
+      </tr>`).join("") || `<tr><td colspan="8">Аудит бичлэг алга.</td></tr>`;
+    } catch (err) { SecApp.toast(err.message, "danger"); }
+  }
+
+  document.getElementById("audit-tbody").addEventListener("click", (e) => {
+    const cp = e.target.closest(".copy-pill");
+    if (cp) SecApp.copyText(cp.getAttribute("data-copy"), "Audit Hash хуулагдлаа");
+  });
+
+  document.getElementById("btn-verify-audit").addEventListener("click", async () => {
+    try {
+      const res = await SecApp.api("/api/audit/verify");
+      const banner = document.getElementById("audit-verify-banner");
+      banner.style.display = "block";
+      if (res.valid) {
+        banner.className = "alert-box alert-ok";
+        banner.textContent = `АУДИТ ЛОГ БҮРЭН БҮТЭН БАЙНА: Нийт ${res.total_entries} бичлэгийн SHA-256 гинж баталгаажлаа (Head: ${res.head_hash.slice(0, 16)}…).`;
+      } else {
+        banner.className = "alert-box";
+        banner.textContent = `АНХААР! Аудит логийн бүрэн бүтэн байдал алдагдсан бичлэгүүд: #${res.broken_ids.join(", #")}`;
+      }
+      loadAudit();
+    } catch (err) { SecApp.toast(err.message, "danger"); }
+  });
+
+  document.getElementById("ev-q").addEventListener("input", loadEvents);
+  document.getElementById("ev-type").addEventListener("change", loadEvents);
+  document.getElementById("ev-risk").addEventListener("change", loadEvents);
+  document.getElementById("btn-ev-refresh").addEventListener("click", loadEvents);
+  let evTimer = null;
+  window.addEventListener("secmon:file_event", () => {
+    clearTimeout(evTimer);
+    evTimer = setTimeout(loadEvents, 350);
+  });
+
+  const initialEvents = {{ initial_data | tojson if initial_data is defined else 'null' }};
+  if (initialEvents) {
+    renderEvents(initialEvents.events);
+  } else {
+    loadEvents();
+  }
+})();
+</script>
+{% endblock %}

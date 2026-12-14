@@ -1,0 +1,91 @@
+services:
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: secmon-server
+    restart: unless-stopped
+    environment:
+      SERVER_HOST: "0.0.0.0"
+      SERVER_PORT: "8443"
+      SECMON_USE_HTTPS: "true"
+      SECMON_DB_PATH: "/app/data/database.db"
+      SECMON_CERT_FILE: "/app/certs/server.crt"
+      SECMON_KEY_FILE: "/app/certs/server.key"
+      SECMON_SECRET_KEY: "${SECMON_SECRET_KEY:-}"
+      SECMON_AGENT_TOKEN: "${SECMON_AGENT_TOKEN:-}"
+      SECMON_ADMIN_USER: "${SECMON_ADMIN_USER:-admin}"
+      SECMON_ADMIN_PASSWORD: "${SECMON_ADMIN_PASSWORD:-1234}"
+      SECMON_ANALYST_USER: "${SECMON_ANALYST_USER:-analyst}"
+      SECMON_ANALYST_PASSWORD: "${SECMON_ANALYST_PASSWORD:-1234}"
+      SECMON_VIEWER_USER: "${SECMON_VIEWER_USER:-viewer}"
+      SECMON_VIEWER_PASSWORD: "${SECMON_VIEWER_PASSWORD:-1234}"
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${SERVER_PORT:-8443}:8443"
+    volumes:
+      - secmon_data:/app/data
+      - secmon_logs:/app/logs
+      - secmon_reports:/app/reports
+      - secmon_certs:/app/certs
+      - secmon_quarantine:/app/quarantine
+      - ./watched:/app/watched
+    networks:
+      - secmon-net
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import ssl, urllib.request; ctx=ssl._create_unverified_context(); r=urllib.request.urlopen('https://127.0.0.1:8443/health', context=ctx, timeout=3); assert r.status==200"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: secmon-agent
+    restart: unless-stopped
+    command: ["python", "agent.py"]
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      RUNNING_IN_DOCKER: "1"
+      OBSERVER_MODE: "${OBSERVER_MODE:-auto}"
+      SECMON_AGENT_ID: "${SECMON_AGENT_ID:-agent-docker-01}"
+      SECMON_SERVER_URL: "https://server:8443"
+      SECMON_CERT_FILE: "/app/certs/server.crt"
+      SECMON_AGENT_TOKEN: "${SECMON_AGENT_TOKEN:-}"
+      TLS_VERIFY: "true"
+      WATCH_DIR: "/app/watched"
+      LOGS_DIR: "/app/logs"
+    volumes:
+      - ./watched:/app/watched:ro
+      - secmon_certs:/app/certs:ro
+      - secmon_logs:/app/logs
+    networks:
+      - secmon-net
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  secmon-net:
+    driver: bridge
+
+volumes:
+  secmon_data:
+  secmon_logs:
+  secmon_reports:
+  secmon_certs:
+  secmon_quarantine:

@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}Тайлан боловсруулах{% endblock %}
+{% block header %}Аюулгүй Байдлын Тайлан Боловсруулах (Pandas Export){% endblock %}
+
+{% block content %}
+<div class="greeting-row">
+  <h1 class="greeting-title">Аюулгүй байдлын <span class="muted-name">Тайлан боловсруулах</span></h1>
+</div>
+{% if has_perm('export_reports') %}
+<div class="card" style="margin-bottom:18px;">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Шинэ тайлан боловсруулах</h2>
+      <div class="card-subtitle">Үүсгэсэн тайлан бүрд SHA-256 бүрэн бүтэн байдлын нийлбэр бодогдож хадгалагдана</div>
+    </div>
+  </div>
+
+  <div class="row cols-3" id="format-cards" style="margin-bottom:14px;">
+    <div class="format-card selected" data-fmt="xlsx">
+      <div style="font-weight:700; color:var(--accent); margin-bottom:4px;">Excel Workbook (.xlsx)</div>
+      <div style="font-size:12px; color:var(--text-muted);">Summary, File_Events, Security_Alerts, Baselines, Audit_Logs гэсэн 5 хуудастай.</div>
+    </div>
+    <div class="format-card" data-fmt="csv">
+      <div style="font-weight:700; color:var(--accent); margin-bottom:4px;">CSV Өгөгдлийн хүснэгт (.csv)</div>
+      <div style="font-size:12px; color:var(--text-muted);">UTF-8-SIG кодчилолтой тул Excel болон Python/pandas дээр шууд нээгдэнэ.</div>
+    </div>
+    <div class="format-card" data-fmt="html">
+      <div style="font-weight:700; color:var(--indigo); margin-bottom:4px;">Хэвлэх HTML тайлан (.html)</div>
+      <div style="font-size:12px; color:var(--text-muted);">Удирдлагад танилцуулах болон PDF болгон хэвлэхэд бэлэн загвар.</div>
+    </div>
+  </div>
+
+  <div class="toolbar" style="margin-bottom:0;">
+    <select class="form-select" id="rep-type">
+      <option value="full_security_summary">Бүрэн аюулгүй байдлын нэгтгэл</option>
+      <option value="alerts">Сэрэмжлүүлгийн тайлан</option>
+    </select>
+    <input type="hidden" id="rep-format" value="xlsx">
+    <button class="btn btn-primary" id="btn-gen-report" type="button">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+      Тайлан үүсгэх
+    </button>
+  </div>
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="card-header">
+    <h2 class="card-title">Үүсгэсэн тайлангуудын архив (reports/)</h2>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>ID</th><th>Огноо</th><th>Үүсгэсэн</th><th>Формат</th><th>Файлын нэр</th><th>Мөр</th><th>SHA-256</th><th>Татах</th></tr>
+      </thead>
+      <tbody id="reports-tbody"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  document.querySelectorAll("#format-cards .format-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      document.querySelectorAll("#format-cards .format-card").forEach((c) => c.classList.remove("selected"));
+      card.classList.add("selected");
+      document.getElementById("rep-format").value = card.getAttribute("data-fmt");
+    });
+  });
+
+  function renderReports(reports) {
+    document.getElementById("reports-tbody").innerHTML = (reports || []).map((r) => `<tr>
+      <td class="mono">#${r.id}</td>
+      <td class="mono" style="white-space:nowrap;">${SecApp.formatTime(r.created_at)}</td>
+      <td>${SecApp.escapeHtml(r.created_by)}</td>
+      <td><span class="badge badge-info">${SecApp.escapeHtml(r.format.toUpperCase())}</span></td>
+      <td class="mono">${SecApp.escapeHtml(r.filename)}</td>
+      <td class="tabular">${r.row_count}</td>
+      <td><span class="copy-pill mono" data-copy="${SecApp.escapeHtml(r.sha256_hash)}" title="Хуулах">${SecApp.escapeHtml(r.sha256_hash.slice(0, 12))}…</span></td>
+      <td><a class="btn btn-sm btn-success" href="/api/reports/download/${encodeURIComponent(r.filename)}">Татах</a></td>
+    </tr>`).join("") || `<tr><td colspan="8" style="text-align:center; color:var(--text-muted); padding:24px;">Тайлан үүсгэгдээгүй байна.</td></tr>`;
+  }
+
+  async function loadReports() {
+    try {
+      const res = await SecApp.api("/api/reports");
+      renderReports(res.reports);
+    } catch (err) { SecApp.toast(err.message, "danger"); }
+  }
+
+  document.getElementById("reports-tbody").addEventListener("click", (e) => {
+    const cp = e.target.closest(".copy-pill");
+    if (cp) SecApp.copyText(cp.getAttribute("data-copy"), "Тайлангийн SHA-256 хуулагдлаа");
+  });
+
+  const genBtn = document.getElementById("btn-gen-report");
+  if (genBtn) {
+    genBtn.addEventListener("click", async () => {
+      try {
+        const res = await SecApp.api("/api/reports/generate", {
+          method: "POST",
+          body: JSON.stringify({
+            report_type: document.getElementById("rep-type").value,
+            format: document.getElementById("rep-format").value,
+          }),
+        });
+        SecApp.toast(`Тайлан бэлэн боллоо: ${res.report.filename}`, "success");
+        const initialReports = {{ initial_data | tojson if initial_data is defined else 'null' }};
+  if (initialReports) {
+    renderReports(initialReports.reports);
+  } else {
+    loadReports();
+  }
+      } catch (err) { SecApp.toast(err.message, "danger"); }
+    });
+  }
+
+  const initialReports = {{ initial_data | tojson if initial_data is defined else 'null' }};
+  if (initialReports) {
+    renderReports(initialReports.reports);
+  } else {
+    loadReports();
+  }
+})();
+</script>
+{% endblock %}
