@@ -705,3 +705,100 @@ tbody tr:hover td { background: var(--bg-elevated); }
   .login-split { grid-template-columns: 1fr; }
   .login-showcase { display: none; }
 }
+
+/* Small-screen app shell and touch-friendly controls */
+@media (max-width: 600px) {
+  html, body { width: 100%; overflow-x: hidden; }
+
+  .app-frame {
+    padding: max(8px, env(safe-area-inset-top)) 10px calc(82px + env(safe-area-inset-bottom));
+  }
+
+  .top-pill-bar {
+    top: env(safe-area-inset-top, 0px);
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 8px 10px;
+    margin-bottom: 14px;
+    border-radius: 18px;
+  }
+
+  .brand-wrap { gap: 7px; }
+  .brand-mark { width: 32px; height: 32px; }
+  .brand-name { font-size: 14px; }
+  .top-actions { gap: 5px; }
+  .icon-circle-btn { width: 34px; height: 34px; flex: 0 0 34px; }
+  .user-pill-btn { padding: 2px; }
+  .user-pill-btn > span:not(.avatar-circle) { display: none; }
+
+  .top-nav-track {
+    position: fixed;
+    z-index: 90;
+    left: 10px;
+    right: 10px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    order: initial;
+    width: auto;
+    justify-content: flex-start;
+    gap: 3px;
+    padding: 6px;
+    border: 1px solid var(--border-color);
+    border-radius: 18px;
+    background: var(--bg-card);
+    box-shadow: 0 8px 28px rgba(15, 23, 42, 0.18);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .top-nav-track::-webkit-scrollbar { display: none; }
+  .top-nav-link { flex: 0 0 auto; padding: 10px 12px; font-size: 12px; }
+
+  .greeting-row { align-items: stretch; gap: 10px; margin-bottom: 14px; }
+  .greeting-title { font-size: 22px; letter-spacing: -0.4px; }
+  .greeting-row .pill-control { justify-content: center; }
+  .card { padding: 15px; border-radius: 18px; }
+  .bento-top, .bento-bottom, .row { gap: 12px; margin-bottom: 12px; }
+  .cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .big-number { font-size: 27px; }
+
+  .toolbar { align-items: stretch; gap: 8px; }
+  .toolbar > .form-control,
+  .toolbar > .form-select { width: 100%; min-width: 0; flex: 1 1 100%; }
+  .toolbar > .btn { flex: 1 1 calc(50% - 8px); min-height: 42px; }
+  .form-control, .form-select, textarea.form-control { min-height: 44px; font-size: 16px; }
+  .tabs { overflow-x: auto; overscroll-behavior-x: contain; }
+  .tab-btn { flex: 0 0 auto; white-space: nowrap; padding: 10px 12px; }
+
+  .table-wrap { overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; }
+  .table-wrap table { min-width: 620px; }
+  th, td { padding: 10px 9px; }
+
+  .modal-backdrop { align-items: flex-end; padding: 8px 8px 0; }
+  .modal {
+    max-height: calc(100dvh - 16px);
+    padding: 18px;
+    border-radius: 22px 22px 0 0;
+  }
+  .toast-stack {
+    left: 10px;
+    right: 10px;
+    bottom: calc(78px + env(safe-area-inset-bottom));
+    max-width: none;
+  }
+
+  .login-form-pane { padding: 18px 12px; }
+  .login-card { padding: 22px 18px; }
+  .feature-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 360px) {
+  .app-frame { padding-left: 8px; padding-right: 8px; }
+  .top-pill-bar { padding-left: 8px; padding-right: 8px; }
+  .top-actions { gap: 3px; }
+  .icon-circle-btn { width: 32px; height: 32px; flex-basis: 32px; }
+  .brand-name { font-size: 13px; }
+  .card { padding: 12px; }
+  .top-nav-track { left: 8px; right: 8px; }
+  .top-nav-link { padding: 9px 10px; }
+}
