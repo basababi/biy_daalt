@@ -55,7 +55,6 @@ from secmon.models import (
     init_database,
     utc_now,
 )
-from secmon.reporting import generate_security_report
 from secmon.risk_engine import SEVERITY_ORDER, RiskEngine
 from secmon.security import (
     VALID_ROLES,
@@ -254,6 +253,7 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
         status: str = "SUCCESS",
         details: str = "",
         ip_address: str | None = None,
+        commit: bool = True,
     ) -> AuditLog:
         ip = ip_address or (get_client_ip() if request else "127.0.0.1")
         with audit_lock:
@@ -285,8 +285,9 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                 entry_hash=entry_hash,
             )
             db.add(row)
-            db.commit()
-            db.refresh(row)
+            if commit:
+                db.commit()
+                db.refresh(row)
 
         audit_file_logger.info(
             "actor=%s role=%s ip=%s action=%s target=%s status=%s hash=%s details=%s",
@@ -947,7 +948,6 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
             user.failed_attempts = 0
             user.locked_until = None
             user.last_login = now
-            db.commit()
 
             session.clear()
             session.permanent = True
@@ -956,6 +956,7 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
 
             append_audit(
                 db,
+                commit=False,
                 actor_username=user.username,
                 actor_role=user.role,
                 action="LOGIN_SUCCESS",
@@ -963,6 +964,7 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                 status="SUCCESS",
                 details="Амжилттай нэвтэрлээ.",
             )
+            db.commit()
             return True, "OK"
 
     @app.route("/logout", methods=["GET", "POST"])
@@ -2029,6 +2031,8 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
     @app.post("/api/reports/generate")
     @require_permission("export_reports")
     def create_report():
+        from secmon.reporting import generate_security_report
+
         data = request.get_json(silent=True) or {}
         fmt = str(data.get("format", "xlsx")).lower().strip()
         rtype = str(data.get("report_type", "full_security_summary")).strip()
