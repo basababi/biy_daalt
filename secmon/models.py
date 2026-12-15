@@ -12,7 +12,6 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
-    LargeBinary,
     String,
     Text,
     create_engine,
@@ -120,19 +119,6 @@ class FileBaseline(Base):
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
             "last_verified_at": self.last_verified_at.isoformat() if self.last_verified_at else None,
         }
-
-
-class ManagedFile(Base):
-    __tablename__ = "managed_files"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    relative_path: Mapped[str] = mapped_column(String(512), unique=True, nullable=False, index=True)
-    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, deferred=True)
-    file_size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    sha256_hash: Mapped[str] = mapped_column(String(64), nullable=False, default="")
-    updated_at: Mapped[dt.datetime] = mapped_column(DateTime, nullable=False, default=utc_now)
-    updated_by: Mapped[str] = mapped_column(String(64), nullable=False, default="system")
-    quarantine_name: Mapped[str | None] = mapped_column(String(512), nullable=True, unique=True)
 
 
 class FileEvent(Base):

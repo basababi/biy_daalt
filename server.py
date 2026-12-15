@@ -5,8 +5,6 @@ from __future__ import annotations
 import datetime as dt
 import functools
 import gzip
-import hashlib
-import io
 import json
 import logging
 import os
@@ -50,7 +48,6 @@ from secmon.models import (
     DetectionRule,
     FileBaseline,
     FileEvent,
-    ManagedFile,
     ReportRecord,
     SecurityAlert,
     User,
@@ -225,28 +222,6 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
             sha256_cache[key] = (st_mtime_ns, st_size, digest)
         return digest
 
-    def sha256_content(content: bytes) -> str:
-        return hashlib.sha256(content).hexdigest()
-
-    def inspect_magic_content(content: bytes, extension: str) -> tuple[bool, str | None]:
-        ext = extension.lower()
-        if ext not in {".txt", ".md", ".csv", ".json", ".log", ".pdf", ".png", ".jpg", ".jpeg", ".yaml", ".yml"}:
-            return False, None
-        header = content[:16]
-        if not header:
-            return False, None
-        if header.startswith(b"MZ"):
-            return True, f"Windows executable content is disguised as {ext}"
-        if header.startswith(b"\x7fELF"):
-            return True, f"Linux executable content is disguised as {ext}"
-        if header.startswith(b"#!") and ext in {".png", ".jpg", ".jpeg", ".pdf", ".csv", ".json"}:
-            return True, f"Script content is disguised as {ext}"
-        if ext == ".pdf" and not header.startswith(b"%PDF"):
-            return True, "PDF signature does not match its extension"
-        if ext == ".png" and not header.startswith(b"\x89PNG\r\n\x1a\n"):
-            return True, "PNG signature does not match its extension"
-        return False, None
-
     app.extensions["secmon"] = {
         "config": cfg,
         "root_dir": root_dir,
@@ -404,29 +379,6 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                 db.commit()
                 app_logger.info("Анхны RBAC хэрэглэгчид (admin, analyst, viewer) үүсгэгдлээ.")
 
-            if is_vercel:
-                for fp in sorted(watch_dir.rglob("*")):
-                    if not fp.is_file():
-                        continue
-                    rel = normalize_relative_path(str(fp.relative_to(watch_dir)))
-                    content = fp.read_bytes()
-                    digest = sha256_content(content)
-                    baseline = db.scalar(select(FileBaseline).where(FileBaseline.relative_path == rel))
-                    if baseline and baseline.sha256_hash and baseline.sha256_hash != digest:
-                        continue
-                    stored = db.scalar(select(ManagedFile).where(ManagedFile.relative_path == rel))
-                    if not stored:
-                        db.add(
-                            ManagedFile(
-                                relative_path=rel,
-                                content=content,
-                                file_size=len(content),
-                                sha256_hash=digest,
-                                updated_by="serverless_migration",
-                            )
-                        )
-                db.flush()
-
             # Seed sample monitored files if watched_dir is completely empty
             if not any(watch_dir.iterdir()):
                 samples = {
@@ -581,28 +533,7 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
         ):
             try:
                 target_file = safe_resolve_under(watch_dir, rel_path)
-                if is_vercel:
-                    stored = db.scalar(
-                        select(ManagedFile).where(
-                            ManagedFile.relative_path == rel_path,
-                            ManagedFile.quarantine_name.is_(None),
-                        )
-                    )
-                    if stored:
-                        quarantine_name = f"{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d%H%M%S%f')}__{rel_path.replace('/', '__')}.quar"
-                        stored.quarantine_name = quarantine_name
-                        stored.updated_at = utc_now()
-                        if baseline:
-                            baseline.status = "QUARANTINED"
-                        append_audit(
-                            db,
-                            actor_username="risk_engine",
-                            actor_role="system",
-                            action="AUTO_QUARANTINE",
-                            target=rel_path,
-                            details=f"CRITICAL alert quarantined the file as {quarantine_name}.",
-                        )
-                elif target_file.exists() and target_file.is_file():
+                if target_file.exists() and target_file.is_file():
                     quarantine_name = f"{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d%H%M%S')}_{target_file.name}.quar"
                     shutil.move(str(target_file), str(quarantine_dir / quarantine_name))
                     if baseline:
@@ -637,17 +568,10 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
 
         return {"event": ev_dict, "alerts": created_alerts}
 
-    def record_file_access(
-        actor_username: str,
-        actor_role: str,
-        rel_path: str,
-        action: str,
-        target: Path | None = None,
-        file_size: int | None = None,
-    ) -> None:
+    def record_file_access(actor_username: str, actor_role: str, rel_path: str, action: str, target: Path) -> None:
         """Record a successful user read and feed it into the risk and alert pipeline."""
         norm_path = normalize_relative_path(rel_path)
-        size = target.stat().st_size if target is not None else int(file_size or 0)
+        stat = target.stat()
         verb = "уншсан" if action == "FILE_READ" else "татсан"
         with SessionLocal() as db:
             append_audit(
@@ -656,7 +580,7 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                 actor_role=actor_role,
                 action=action,
                 target=norm_path,
-                details=f"Файл {verb} ({size} bytes).",
+                details=f"Файл {verb} ({stat.st_size} bytes).",
             )
             process_file_event_payload(
                 db,
@@ -664,7 +588,7 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                     "agent_id": f"web-user:{actor_username}"[:64],
                     "event_type": "accessed",
                     "relative_path": norm_path,
-                    "file_size": size,
+                    "file_size": stat.st_size,
                 },
             )
 
@@ -711,112 +635,6 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
 
     def run_disk_integrity_scan(db, actor_username: str) -> dict[str, Any]:
         """Scan watched directory directly and compare every file against FileBaseline."""
-        if is_vercel:
-            managed_files = db.scalars(
-                select(ManagedFile).where(ManagedFile.quarantine_name.is_(None))
-            ).all()
-            baseline_map = {
-                b.relative_path: b for b in db.scalars(select(FileBaseline)).all()
-            }
-            matched = 0
-            modified = 0
-            untracked = 0
-            alerts_raised = 0
-            active_paths = {stored.relative_path for stored in managed_files}
-
-            for stored in managed_files:
-                rel = stored.relative_path
-                content = bytes(stored.content)
-                digest = sha256_content(content)
-                stored.sha256_hash = digest
-                stored.file_size = len(content)
-                size = len(content)
-                magic_bad, magic_msg = inspect_magic_content(content, Path(rel).suffix.lower())
-                baseline = baseline_map.get(rel)
-                if baseline and baseline.status == "QUARANTINED":
-                    continue
-                if baseline and baseline.sha256_hash:
-                    if digest != baseline.sha256_hash:
-                        result = process_file_event_payload(
-                            db,
-                            {
-                                "agent_id": "integrity-scanner",
-                                "event_type": "integrity_scan",
-                                "relative_path": rel,
-                                "sha256_before": baseline.sha256_hash,
-                                "sha256_after": digest,
-                                "file_size": size,
-                                "magic_suspicious": magic_bad,
-                                "magic_reason": magic_msg,
-                            },
-                        )
-                        alerts_raised += len(result["alerts"])
-                        modified += 1
-                    else:
-                        baseline.status = "MATCHED"
-                        baseline.file_size = size
-                        baseline.last_verified_at = utc_now()
-                        matched += 1
-                elif baseline:
-                    baseline.status = "UNTRACKED"
-                    baseline.file_size = size
-                    baseline.last_verified_at = utc_now()
-                    untracked += 1
-                else:
-                    result = process_file_event_payload(
-                        db,
-                        {
-                            "agent_id": "integrity-scanner",
-                            "event_type": "created",
-                            "relative_path": rel,
-                            "sha256_after": digest,
-                            "file_size": size,
-                            "magic_suspicious": magic_bad,
-                            "magic_reason": magic_msg,
-                        },
-                    )
-                    alerts_raised += len(result["alerts"])
-                    untracked += 1
-
-            web_file_audit_rows = db.execute(
-                select(AuditLog.target, AuditLog.action)
-                .where(
-                    AuditLog.action.in_(
-                        ["FILE_CREATE", "FILE_MODIFY", "FILE_UPLOAD", "FILE_DELETE", "FILE_QUARANTINE", "FILE_RESTORE"]
-                    )
-                )
-                .order_by(AuditLog.id.asc())
-            ).all()
-            latest_web_file_actions: dict[str, str] = {}
-            for target, action in web_file_audit_rows:
-                if target:
-                    latest_web_file_actions[target] = action
-            missing = sum(
-                1
-                for rel in latest_web_file_actions.keys() - active_paths
-                if latest_web_file_actions[rel] != "FILE_DELETE"
-                and rel in baseline_map
-                and baseline_map[rel].status not in {"DELETED", "QUARANTINED"}
-            )
-            db.commit()
-            summary = {
-                "scanned_files": len(managed_files),
-                "matched": matched,
-                "modified": modified,
-                "missing": missing,
-                "untracked": untracked,
-                "alerts_raised": alerts_raised,
-            }
-            append_audit(
-                db,
-                actor_username=actor_username,
-                actor_role=g.current_user.role if getattr(g, "current_user", None) else "system",
-                action="INTEGRITY_SCAN",
-                target="managed_files/",
-                details=json.dumps(summary, ensure_ascii=False),
-            )
-            return summary
-
         disk_files: dict[str, Path] = {}
         for item in sorted(watch_dir.rglob("*")):
             if item.is_file():
@@ -1179,18 +997,8 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                 or 0
             )
             baselines = db.scalars(select(FileBaseline)).all()
-            if is_vercel:
-                active_files = db.scalars(
-                    select(ManagedFile).where(ManagedFile.quarantine_name.is_(None))
-                ).all()
-                active_paths = {stored.relative_path for stored in active_files}
-                total_files = len(active_files)
-                matched_files = len(
-                    [b for b in baselines if b.relative_path in active_paths and b.status == "MATCHED"]
-                )
-            else:
-                total_files = len([b for b in baselines if b.status not in {"QUARANTINED", "DELETED"}])
-                matched_files = len([b for b in baselines if b.status == "MATCHED"])
+            total_files = len([b for b in baselines if b.status not in {"QUARANTINED", "DELETED"}])
+            matched_files = len([b for b in baselines if b.status == "MATCHED"])
             compliance_pct = round((matched_files / total_files) * 100, 1) if total_files else 100.0
 
             agents = [a.to_dict() for a in db.scalars(select(AgentNode).order_by(AgentNode.last_seen.desc())).all()]
@@ -1245,73 +1053,6 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
             baselines = {b.relative_path: b for b in db.scalars(select(FileBaseline)).all()}
             items: list[dict[str, Any]] = []
             seen = set()
-
-            if is_vercel:
-                stored_files = db.scalars(select(ManagedFile).order_by(ManagedFile.relative_path.asc())).all()
-                quarantined_paths = {stored.relative_path for stored in stored_files if stored.quarantine_name}
-                for stored in stored_files:
-                    if stored.quarantine_name:
-                        continue
-                    rel = stored.relative_path
-                    seen.add(rel)
-                    digest = stored.sha256_hash
-                    baseline = baselines.get(rel)
-                    if baseline and baseline.sha256_hash:
-                        status = "MATCHED" if digest == baseline.sha256_hash else "MODIFIED"
-                    elif baseline and baseline.status not in {"DELETED", "MISSING"}:
-                        status = baseline.status
-                    else:
-                        status = "UNTRACKED"
-                    items.append(
-                        {
-                            "relative_path": rel,
-                            "file_size": stored.file_size,
-                            "extension": Path(rel).suffix.lower(),
-                            "current_sha256": digest,
-                            "baseline_sha256": baseline.sha256_hash if baseline else None,
-                            "status": status,
-                            "approved_by": baseline.approved_by if baseline else stored.updated_by,
-                            "modified_at": stored.updated_at.isoformat(timespec="seconds"),
-                        }
-                    )
-
-                web_file_audit_rows = db.execute(
-                    select(AuditLog.target, AuditLog.action)
-                    .where(
-                        AuditLog.action.in_(
-                            ["FILE_CREATE", "FILE_MODIFY", "FILE_UPLOAD", "FILE_DELETE", "FILE_QUARANTINE", "FILE_RESTORE"]
-                        )
-                    )
-                    .order_by(AuditLog.id.asc())
-                ).all()
-                latest_web_file_actions: dict[str, str] = {}
-                for target, action in web_file_audit_rows:
-                    if target:
-                        latest_web_file_actions[target] = action
-                for rel, baseline in baselines.items():
-                    if rel in seen or (rel not in latest_web_file_actions and rel not in quarantined_paths):
-                        continue
-                    if latest_web_file_actions.get(rel) == "FILE_DELETE" and rel not in quarantined_paths:
-                        continue
-                    items.append(
-                        {
-                            "relative_path": rel,
-                            "file_size": baseline.file_size,
-                            "extension": baseline.extension,
-                            "current_sha256": None,
-                            "baseline_sha256": baseline.sha256_hash,
-                            "status": "QUARANTINED" if rel in quarantined_paths else "MISSING",
-                            "approved_by": baseline.approved_by,
-                            "modified_at": baseline.updated_at.isoformat(timespec="seconds") if baseline.updated_at else "-",
-                        }
-                    )
-
-                quarantined_files = [
-                    {"filename": stored.quarantine_name, "size": stored.file_size}
-                    for stored in stored_files
-                    if stored.quarantine_name
-                ]
-                return {"files": items, "quarantine": quarantined_files}
 
             for fp in sorted(watch_dir.rglob("*")):
                 if not fp.is_file():
@@ -1382,13 +1123,7 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                 stmt = stmt.where(FileEvent.event_type == type_filter)
             if q:
                 stmt = stmt.where(FileEvent.relative_path.ilike(f"%{q}%"))
-            events = [e.to_dict() for e in db.scalars(stmt).all()]
-            if is_vercel:
-                for event in events:
-                    if event["agent_id"] == "integrity-scanner" and event["event_type"] == "deleted":
-                        warning = "Vercel-ийн түр файл сангаас үүссэн хуучин scan; хэрэглэгч устгасан эсэх баталгаажаагүй."
-                        event["details"] = f"{event['details']} — {warning}".strip(" —")
-            return {"events": events}
+            return {"events": [e.to_dict() for e in db.scalars(stmt).all()]}
 
     def build_reports_data() -> dict[str, Any]:
         with SessionLocal() as db:
@@ -1523,15 +1258,10 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
 
         with SessionLocal() as db:
             baseline_map = {b.relative_path: b for b in db.scalars(select(FileBaseline)).all()}
-            managed_paths = (
-                set(db.scalars(select(ManagedFile.relative_path)).all()) if is_vercel else set()
-            )
             seen_paths = set()
             for f in files:
                 rel = normalize_relative_path(str(f.get("relative_path", "")))
                 if not rel:
-                    continue
-                if rel in managed_paths:
                     continue
                 seen_paths.add(rel)
                 sha = f.get("sha256_hash")
@@ -1571,8 +1301,6 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                         },
                     )
             for rel, b in baseline_map.items():
-                if rel in managed_paths:
-                    continue
                 if rel not in seen_paths and b.status not in {"MISSING", "QUARANTINED", "DELETED"}:
                     process_file_event_payload(
                         db,
@@ -1600,9 +1328,8 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
     def list_files():
         return jsonify(build_files_data())
 
-    def _extract_docx_preview(file_source: Path | bytes) -> str:
-        source = io.BytesIO(file_source) if isinstance(file_source, bytes) else file_source
-        with zipfile.ZipFile(source) as zf:
+    def _extract_docx_preview(file_path: Path) -> str:
+        with zipfile.ZipFile(file_path) as zf:
             if "word/document.xml" not in zf.namelist():
                 return "[DOCX дотор word/document.xml олдсонгүй]"
             root = ET.fromstring(zf.read("word/document.xml"))
@@ -1630,37 +1357,7 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                 suspicious=True,
             )
             return jsonify({"error": str(exc)}), 400
-        norm_rel = normalize_relative_path(rel_path)
-        raw: bytes | None = None
-        if is_vercel:
-            with SessionLocal() as db:
-                stored = db.scalar(
-                    select(ManagedFile).where(
-                        ManagedFile.relative_path == norm_rel,
-                        ManagedFile.quarantine_name.is_(None),
-                    )
-                )
-                raw = bytes(stored.content) if stored else None
-            if raw is None:
-                record_file_access_failure(
-                    g.current_user.username,
-                    g.current_user.role,
-                    rel_path,
-                    "FILE_READ_NOT_FOUND",
-                    "NOT_FOUND",
-                    "Файл олдсонгүй.",
-                )
-                return jsonify({"error": "Файл олдсонгүй."}), 404
-            file_size = len(raw)
-            digest = sha256_content(raw)
-            record_file_access(
-                g.current_user.username,
-                g.current_user.role,
-                norm_rel,
-                "FILE_READ",
-                file_size=file_size,
-            )
-        elif not target.exists() or not target.is_file():
+        if not target.exists() or not target.is_file():
             record_file_access_failure(
                 g.current_user.username,
                 g.current_user.role,
@@ -1670,17 +1367,15 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                 "Файл олдсонгүй.",
             )
             return jsonify({"error": "Файл олдсонгүй."}), 404
-        else:
-            stat = target.stat()
-            file_size = stat.st_size
-            digest = cached_sha256(target, stat.st_mtime_ns, stat.st_size)
-            record_file_access(g.current_user.username, g.current_user.role, norm_rel, "FILE_READ", target)
 
-        ext = Path(norm_rel).suffix.lower()
+        stat = target.stat()
+        ext = target.suffix.lower()
+        norm_rel = normalize_relative_path(rel_path)
+        record_file_access(g.current_user.username, g.current_user.role, norm_rel, "FILE_READ", target)
 
         if ext == ".docx":
             try:
-                preview = _extract_docx_preview(raw if raw is not None else target)
+                preview = _extract_docx_preview(target)
             except Exception as exc:
                 preview = f"[DOCX уншихад алдаа гарлаа: {exc}]"
             return jsonify(
@@ -1690,25 +1385,25 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                     "is_binary": True,
                     "editable": False,
                     "preview_type": "docx",
-                    "file_size": file_size,
-                    "sha256": digest,
+                    "file_size": stat.st_size,
+                    "sha256": cached_sha256(target, stat.st_mtime_ns, stat.st_size),
                 }
             )
 
-        if file_size > 512 * 1024:
+        if stat.st_size > 512 * 1024:
             return jsonify(
                 {
                     "relative_path": norm_rel,
-                    "content": f"[Том файл: {file_size} bytes — вэб редактороор засах боломжгүй. Татаж харна уу.]",
+                    "content": f"[Том файл: {stat.st_size} bytes — вэб редактороор засах боломжгүй. Татаж харна уу.]",
                     "is_binary": True,
                     "editable": False,
                     "preview_type": "large",
-                    "file_size": file_size,
-                    "sha256": digest,
+                    "file_size": stat.st_size,
+                    "sha256": cached_sha256(target, stat.st_mtime_ns, stat.st_size),
                 }
             )
 
-        raw = raw if raw is not None else target.read_bytes()
+        raw = target.read_bytes()
         binary_exts = {".pdf", ".xlsx", ".xls", ".pptx", ".zip", ".png", ".jpg", ".jpeg", ".exe", ".dll", ".bin"}
         is_bin = ext in binary_exts or b"\x00" in raw
         if not is_bin:
@@ -1721,8 +1416,8 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                         "is_binary": False,
                         "editable": True,
                         "preview_type": "text",
-                        "file_size": file_size,
-                        "sha256": digest,
+                        "file_size": stat.st_size,
+                        "sha256": cached_sha256(target, stat.st_mtime_ns, stat.st_size),
                     }
                 )
             except UnicodeDecodeError:
@@ -1731,8 +1426,8 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
         hex_head = " ".join(f"{b:02X}" for b in raw[:64])
         preview_msg = (
             f"[Бинар файл ({ext or 'binary'}) — вэб редактороор шууд засах боломжгүй]\n"
-            f"Хэмжээ: {file_size} bytes\n"
-            f"SHA-256: {digest}\n"
+            f"Хэмжээ: {stat.st_size} bytes\n"
+            f"SHA-256: {cached_sha256(target, stat.st_mtime_ns, stat.st_size)}\n"
             f"Эхний 64 байт (HEX):\n{hex_head}"
         )
         return jsonify(
@@ -1742,8 +1437,8 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                 "is_binary": True,
                 "editable": False,
                 "preview_type": "binary",
-                "file_size": file_size,
-                "sha256": digest,
+                "file_size": stat.st_size,
+                "sha256": cached_sha256(target, stat.st_mtime_ns, stat.st_size),
             }
         )
 
@@ -1764,38 +1459,6 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                 suspicious=True,
             )
             return jsonify({"error": str(exc)}), 400
-        norm_rel = normalize_relative_path(rel_path)
-        if is_vercel:
-            with SessionLocal() as db:
-                stored = db.scalar(
-                    select(ManagedFile).where(
-                        ManagedFile.relative_path == norm_rel,
-                        ManagedFile.quarantine_name.is_(None),
-                    )
-                )
-                content = bytes(stored.content) if stored else None
-            if content is None:
-                record_file_access_failure(
-                    g.current_user.username,
-                    g.current_user.role,
-                    rel_path,
-                    "FILE_DOWNLOAD_NOT_FOUND",
-                    "NOT_FOUND",
-                    "Татах файл олдсонгүй.",
-                )
-                return jsonify({"error": "Татах файл олдсонгүй."}), 404
-            record_file_access(
-                g.current_user.username,
-                g.current_user.role,
-                norm_rel,
-                "FILE_DOWNLOAD",
-                file_size=len(content),
-            )
-            return send_file(
-                io.BytesIO(content),
-                as_attachment=True,
-                download_name=Path(norm_rel).name,
-            )
         if not target.exists() or not target.is_file():
             record_file_access_failure(
                 g.current_user.username,
@@ -1806,7 +1469,7 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                 "Татах файл олдсонгүй.",
             )
             return jsonify({"error": "Файл олдсонгүй."}), 404
-        record_file_access(g.current_user.username, g.current_user.role, norm_rel, "FILE_DOWNLOAD", target)
+        record_file_access(g.current_user.username, g.current_user.role, rel_path, "FILE_DOWNLOAD", target)
         return send_file(target, as_attachment=True, download_name=target.name)
 
     @app.post("/api/files/create")
@@ -1844,67 +1507,6 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
             return jsonify({"error": str(exc)}), 400
 
         norm_rel = normalize_relative_path(str(target.relative_to(watch_dir)))
-        if is_vercel:
-            content_bytes = content.encode("utf-8")
-            with SessionLocal() as db:
-                stored = db.scalar(select(ManagedFile).where(ManagedFile.relative_path == norm_rel))
-                existed = bool(stored and stored.quarantine_name is None)
-                if stored is None:
-                    stored = ManagedFile(
-                        relative_path=norm_rel,
-                        content=content_bytes,
-                        file_size=len(content_bytes),
-                        sha256_hash=sha_after,
-                    )
-                    db.add(stored)
-                else:
-                    stored.content = content_bytes
-                    stored.file_size = len(content_bytes)
-                    stored.sha256_hash = sha_after
-                    stored.quarantine_name = None
-                stored.updated_at = utc_now()
-                stored.updated_by = g.current_user.username
-                sha_after = sha256_content(content_bytes)
-                sha_before = stored.sha256_hash if existed else None
-                magic_bad, magic_msg = inspect_magic_content(content_bytes, Path(norm_rel).suffix.lower())
-
-                if approve_baseline:
-                    baseline = db.scalar(select(FileBaseline).where(FileBaseline.relative_path == norm_rel))
-                    if not baseline:
-                        baseline = FileBaseline(relative_path=norm_rel)
-                        db.add(baseline)
-                    baseline.sha256_hash = sha_after
-                    baseline.file_size = len(content_bytes)
-                    baseline.extension = Path(norm_rel).suffix.lower()
-                    baseline.status = "MATCHED"
-                    baseline.approved_by = g.current_user.username
-                    baseline.updated_at = utc_now()
-                    baseline.last_verified_at = utc_now()
-                db.flush()
-
-                append_audit(
-                    db,
-                    actor_username=g.current_user.username,
-                    actor_role=g.current_user.role,
-                    action="FILE_MODIFY" if existed else "FILE_CREATE",
-                    target=norm_rel,
-                    details=f"Вэб самбараас файл {'зассан' if existed else 'үүсгэсэн'} (baseline={approve_baseline}).",
-                )
-                process_file_event_payload(
-                    db,
-                    {
-                        "agent_id": "web-console",
-                        "event_type": "modified" if existed else "created",
-                        "relative_path": norm_rel,
-                        "sha256_before": sha_before,
-                        "sha256_after": sha_after,
-                        "file_size": len(content_bytes),
-                        "magic_suspicious": magic_bad,
-                        "magic_reason": magic_msg,
-                    },
-                )
-            return jsonify({"status": "ok", "relative_path": norm_rel, "sha256": sha_after}), 201
-
         existed = target.exists()
         target.parent.mkdir(parents=True, exist_ok=True)
         sha_before = compute_sha256(target) if existed else None
@@ -1965,55 +1567,6 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
 
-        norm_rel = normalize_relative_path(str(target.relative_to(watch_dir)))
-        if is_vercel:
-            content_bytes = up.read()
-            with SessionLocal() as db:
-                stored = db.scalar(select(ManagedFile).where(ManagedFile.relative_path == norm_rel))
-                existed = bool(stored and stored.quarantine_name is None)
-                if stored is None:
-                    stored = ManagedFile(
-                        relative_path=norm_rel,
-                        content=content_bytes,
-                        file_size=len(content_bytes),
-                        sha256_hash=sha_after,
-                    )
-                    db.add(stored)
-                else:
-                    stored.content = content_bytes
-                    stored.file_size = len(content_bytes)
-                    stored.sha256_hash = sha_after
-                    stored.quarantine_name = None
-                stored.updated_at = utc_now()
-                stored.updated_by = g.current_user.username
-                sha_after = sha256_content(content_bytes)
-                sha_before = stored.sha256_hash if existed else None
-                magic_bad, magic_msg = inspect_magic_content(content_bytes, Path(norm_rel).suffix.lower())
-                db.flush()
-
-                append_audit(
-                    db,
-                    actor_username=g.current_user.username,
-                    actor_role=g.current_user.role,
-                    action="FILE_UPLOAD",
-                    target=norm_rel,
-                    details=f"Файл байршууллаа ({len(content_bytes)} bytes).",
-                )
-                process_file_event_payload(
-                    db,
-                    {
-                        "agent_id": "web-console",
-                        "event_type": "modified" if existed else "created",
-                        "relative_path": norm_rel,
-                        "sha256_before": sha_before,
-                        "sha256_after": sha_after,
-                        "file_size": len(content_bytes),
-                        "magic_suspicious": magic_bad,
-                        "magic_reason": magic_msg,
-                    },
-                )
-            return jsonify({"status": "ok", "relative_path": norm_rel, "sha256": sha_after}), 201
-
         existed = target.exists()
         sha_before = compute_sha256(target) if existed else None
         up.save(target)
@@ -2030,7 +1583,7 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                 target=norm_rel,
                 details=f"Файл байршууллаа ({target.stat().st_size} bytes).",
             )
-            if is_vercel or not is_any_agent_online(db):
+            if not is_any_agent_online(db):
                 process_file_event_payload(
                     db,
                     {
@@ -2055,43 +1608,10 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
             target = safe_resolve_under(watch_dir, rel_path)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        norm_rel = normalize_relative_path(str(target.relative_to(watch_dir)))
-        if is_vercel:
-            with SessionLocal() as db:
-                stored = db.scalar(
-                    select(ManagedFile).where(
-                        ManagedFile.relative_path == norm_rel,
-                        ManagedFile.quarantine_name.is_(None),
-                    )
-                )
-                if not stored:
-                    return jsonify({"error": "Устгах файл олдсонгүй."}), 404
-                sha_before = sha256_content(bytes(stored.content))
-                db.delete(stored)
-                db.flush()
-                append_audit(
-                    db,
-                    actor_username=g.current_user.username,
-                    actor_role=g.current_user.role,
-                    action="FILE_DELETE",
-                    target=norm_rel,
-                    details="Вэб самбараас файл устгалаа.",
-                )
-                process_file_event_payload(
-                    db,
-                    {
-                        "agent_id": "web-console",
-                        "event_type": "deleted",
-                        "relative_path": norm_rel,
-                        "sha256_before": sha_before,
-                        "sha256_after": None,
-                        "file_size": 0,
-                    },
-                )
-            return jsonify({"status": "ok", "relative_path": norm_rel})
-
         if not target.exists() or not target.is_file():
             return jsonify({"error": "Устгах файл олдсонгүй."}), 404
+
+        norm_rel = normalize_relative_path(str(target.relative_to(watch_dir)))
         sha_before = compute_sha256(target)
         target.unlink()
 
@@ -2104,7 +1624,7 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
                 target=norm_rel,
                 details="Веб самбараас файл устгалаа.",
             )
-            if is_vercel or not is_any_agent_online(db):
+            if not is_any_agent_online(db):
                 process_file_event_payload(
                     db,
                     {
@@ -2127,44 +1647,10 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
             target = safe_resolve_under(watch_dir, rel_path)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        norm_rel = normalize_relative_path(str(target.relative_to(watch_dir)))
-        if is_vercel:
-            with SessionLocal() as db:
-                stored = db.scalar(
-                    select(ManagedFile).where(
-                        ManagedFile.relative_path == norm_rel,
-                        ManagedFile.quarantine_name.is_(None),
-                    )
-                )
-                if not stored:
-                    return jsonify({"error": "Файл хадгалалтаас олдсонгүй."}), 404
-                content = bytes(stored.content)
-                digest = sha256_content(content)
-                baseline = db.scalar(select(FileBaseline).where(FileBaseline.relative_path == norm_rel))
-                if not baseline:
-                    baseline = FileBaseline(relative_path=norm_rel)
-                    db.add(baseline)
-                baseline.sha256_hash = digest
-                baseline.file_size = len(content)
-                baseline.extension = Path(norm_rel).suffix.lower()
-                baseline.status = "MATCHED"
-                baseline.approved_by = g.current_user.username
-                baseline.updated_at = utc_now()
-                baseline.last_verified_at = utc_now()
-                db.commit()
-                append_audit(
-                    db,
-                    actor_username=g.current_user.username,
-                    actor_role=g.current_user.role,
-                    action="BASELINE_APPROVE",
-                    target=norm_rel,
-                    details=f"SHA-256 суурь утга шинэчлэгдлээ: {digest}",
-                )
-            return jsonify({"status": "ok", "relative_path": norm_rel, "sha256": digest})
-
         if not target.exists() or not target.is_file():
             return jsonify({"error": "Файл диск дээр олдсонгүй."}), 404
 
+        norm_rel = normalize_relative_path(str(target.relative_to(watch_dir)))
         digest = compute_sha256(target)
         size = target.stat().st_size
 
@@ -2208,53 +1694,11 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
             target = safe_resolve_under(watch_dir, rel_path)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        norm_rel = normalize_relative_path(str(target.relative_to(watch_dir)))
-        safe_prefix = norm_rel.replace("/", "__")
-        if is_vercel:
-            quar_name = f"{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d%H%M%S%f')}__{safe_prefix}.quar"
-            with SessionLocal() as db:
-                stored = db.scalar(
-                    select(ManagedFile).where(
-                        ManagedFile.relative_path == norm_rel,
-                        ManagedFile.quarantine_name.is_(None),
-                    )
-                )
-                if not stored:
-                    return jsonify({"error": "Тусгаарлах файл олдсонгүй."}), 404
-                stored.quarantine_name = quar_name
-                stored.updated_at = utc_now()
-                stored.updated_by = g.current_user.username
-                baseline = db.scalar(select(FileBaseline).where(FileBaseline.relative_path == norm_rel))
-                if baseline:
-                    baseline.status = "QUARANTINED"
-                    baseline.updated_at = utc_now()
-                db.add(
-                    FileEvent(
-                        timestamp=utc_now(),
-                        agent_id="web-console",
-                        event_type="quarantined",
-                        relative_path=norm_rel,
-                        dest_path=quar_name,
-                        risk_level="HIGH",
-                        risk_score=70,
-                        reasons_json=json.dumps(["Файлыг тусгаарлалаа"], ensure_ascii=False),
-                        details=f"Тусгаарласан файл: {quar_name}",
-                    )
-                )
-                db.commit()
-                append_audit(
-                    db,
-                    actor_username=g.current_user.username,
-                    actor_role=g.current_user.role,
-                    action="FILE_QUARANTINE",
-                    target=norm_rel,
-                    details=f"Тусгаарласан нэр: {quar_name}",
-                )
-            return jsonify({"status": "ok", "quarantined_as": quar_name})
-
         if not target.exists() or not target.is_file():
             return jsonify({"error": "Тусгаарлах файл олдсонгүй."}), 404
 
+        norm_rel = normalize_relative_path(str(target.relative_to(watch_dir)))
+        safe_prefix = norm_rel.replace("/", "__")
         quar_name = f"{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d%H%M%S')}__{safe_prefix}.quar"
         dest = quarantine_dir / quar_name
         shutil.move(str(target), str(dest))
@@ -2297,46 +1741,6 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
             q_path = safe_resolve_under(quarantine_dir, quar_name)
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
-        if is_vercel:
-            with SessionLocal() as db:
-                stored = db.scalar(select(ManagedFile).where(ManagedFile.quarantine_name == quar_name))
-                if not stored:
-                    return jsonify({"error": "Тусгаарлагдсан файл олдсонгүй."}), 404
-                norm_rel = stored.relative_path
-                sha = stored.sha256_hash
-                file_size = stored.file_size
-                stored.quarantine_name = None
-                stored.updated_at = utc_now()
-                stored.updated_by = g.current_user.username
-                baseline = db.scalar(select(FileBaseline).where(FileBaseline.relative_path == norm_rel))
-                if baseline:
-                    baseline.status = "MATCHED" if baseline.sha256_hash == sha else "MODIFIED"
-                    baseline.updated_at = utc_now()
-                db.add(
-                    FileEvent(
-                        timestamp=utc_now(),
-                        agent_id="web-console",
-                        event_type="restored",
-                        relative_path=norm_rel,
-                        sha256_after=sha,
-                        file_size=file_size,
-                        risk_level="LOW",
-                        risk_score=15,
-                        reasons_json=json.dumps(["Тусгаарлагдсан файлыг сэргээв"], ensure_ascii=False),
-                        details=f"Сэргээв: {quar_name}",
-                    )
-                )
-                db.commit()
-                append_audit(
-                    db,
-                    actor_username=g.current_user.username,
-                    actor_role=g.current_user.role,
-                    action="FILE_RESTORE",
-                    target=norm_rel,
-                    details=f"{quar_name}-аас сэргээв.",
-                )
-            return jsonify({"status": "ok", "relative_path": norm_rel})
-
         if not q_path.exists() or not q_path.is_file():
             return jsonify({"error": "Тусгаарлагдсан файл олдсонгүй."}), 404
 
