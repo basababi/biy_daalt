@@ -1,4 +1,3 @@
-/* SecFileGuard — Quixotic Canvas Charts: Hatched Capsule Bars + Floating Callout + Smooth Area Sparkline */
 window.SecCharts = (function () {
   function setupCanvas(canvas, fallbackH = 235) {
     if (!canvas) return null;
@@ -44,7 +43,6 @@ window.SecCharts = (function () {
     ctx.fillStyle = baseColor;
     ctx.fillRect(x, drawY, w, drawH);
 
-    // Subtle 45-degree diagonal hatch stripes matching Quixotic Engagement Rate bars
     ctx.strokeStyle = stripeColor;
     ctx.lineWidth = 2;
     const step = 8;
@@ -74,7 +72,6 @@ window.SecCharts = (function () {
     const data = items && items.length ? items : [{ label: "00:00", total: 0, high: 0 }];
     const maxVal = Math.max(5, ...data.map((d) => d.total || 0));
 
-    // Find peak index to highlight like APR bar in reference
     let peakIdx = 0;
     data.forEach((d, idx) => {
       if ((d.total || 0) >= (data[peakIdx].total || 0)) peakIdx = idx;

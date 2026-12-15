@@ -1,4 +1,3 @@
-/* SecFileGuard shared UI client: Quixotic Light default, CSRF API, SSE live notifications, Command Palette */
 window.SecApp = (function () {
   function getCsrfToken() {
     const meta = document.querySelector('meta[name="csrf-token"]');

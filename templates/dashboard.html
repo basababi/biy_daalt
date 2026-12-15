@@ -2,7 +2,6 @@
 {% block title %}Хяналтын самбар{% endblock %}
 
 {% block content %}
-<!-- Quixotic Welcome Header Row -->
 <div class="greeting-row">
   <h1 class="greeting-title">
     Сайн байна уу, <span class="muted-name">{{ current_user.username if current_user else 'Admin' }}</span>
@@ -21,9 +20,7 @@
   </div>
 </div>
 
-<!-- Top 3-Column Bento Row (mirrors Quixotic layout) -->
 <div class="bento-top">
-  <!-- Left Column: Hero Emerald Card + Weekly/Monitored Metric -->
   <div class="col-stack">
     <div class="card">
       <div class="card-header">
@@ -61,7 +58,6 @@
     </div>
   </div>
 
-  <!-- Center Column: Hatched Capsule Bar Chart (Engagement Rate style) -->
   <div class="card" style="display:flex; flex-direction:column; justify-content:space-between;">
     <div class="card-header">
       <div style="display:flex; align-items:center; gap:10px;">
@@ -91,7 +87,6 @@
     </div>
   </div>
 
-  <!-- Right Column: Total Events Area Sparkline + Open Alerts + Agents Cluster -->
   <div class="col-stack">
     <div class="card">
       <div class="card-header" style="margin-bottom:8px;">
@@ -154,7 +149,6 @@
   </div>
 </div>
 
-<!-- Bottom 2-Column Row: Event History Table (Payment History style) + Recent Alerts -->
 <div class="bento-bottom">
   <div class="card">
     <div class="card-header">

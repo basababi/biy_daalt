@@ -12,7 +12,6 @@
 </head>
 <body>
   <div class="app-frame">
-    <!-- Floating Top Pill Bar (Quixotic layout) -->
     <header class="top-pill-bar">
       <a href="{{ url_for('dashboard_page') }}" class="brand-wrap">
         <div class="brand-mark">
@@ -57,10 +56,8 @@
       </div>
     </header>
 
-    <!-- Detached 3-Capsule Left Icon Rail + Main Content -->
     <div class="workspace-grid">
       <aside class="left-rail" aria-label="Quick icon navigation">
-        <!-- Capsule 1: Core Monitoring -->
         <div class="rail-capsule">
           <a href="{{ url_for('dashboard_page') }}" class="rail-btn {{ 'active' if active_page == 'dashboard' else '' }}" title="Хяналтын самбар">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
@@ -76,7 +73,6 @@
           </a>
         </div>
 
-        <!-- Capsule 2: Security & Admin -->
         <div class="rail-capsule">
           <a href="{{ url_for('alerts_page') }}" class="rail-btn {{ 'active' if active_page == 'alerts' else '' }}" title="Сэрэмжлүүлэг">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
@@ -93,7 +89,6 @@
           {% endif %}
         </div>
 
-        <!-- Capsule 3: Utility & Logout -->
         <div class="rail-capsule">
           <a href="{{ url_for('logout_page') }}" class="rail-btn" title="Системээс гарах">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
