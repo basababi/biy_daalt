@@ -74,11 +74,18 @@ def ensure_tls_certs(cert_path: Path, key_path: Path) -> tuple[Path, Path]:
     return cert_path, key_path
 
 
-def get_or_create_secret(env_name: str, file_path: Path, byte_length: int = 32) -> str:
+def get_or_create_secret(
+    env_name: str,
+    file_path: Path,
+    byte_length: int = 32,
+    required: bool = False,
+) -> str:
     """Read a secret from environment or generate & store one in a restricted runtime file."""
     env_val = os.environ.get(env_name, "").strip()
     if env_val:
         return env_val
+    if required:
+        raise RuntimeError(f"{env_name} must be configured as a persistent environment variable.")
 
     file_path.parent.mkdir(parents=True, exist_ok=True)
     if file_path.exists():

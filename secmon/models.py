@@ -354,8 +354,33 @@ DEFAULT_DETECTION_RULES = [
 ]
 
 
-def create_db_engine(db_path: Path):
-    """Create a thread-safe SQLite SQLAlchemy engine with WAL mode enabled."""
+def create_db_engine(
+    db_path: Path,
+    database_url: str | None = None,
+    require_database_url: bool = False,
+):
+    """Create a persistent PostgreSQL engine or the local SQLite engine."""
+    database_url = (database_url or "").strip()
+    if require_database_url and not database_url:
+        raise RuntimeError(
+            "DATABASE_URL must point to a persistent PostgreSQL database in Vercel. "
+            "The serverless filesystem cannot safely store application data."
+        )
+    if database_url:
+        if database_url.startswith("postgres://"):
+            database_url = "postgresql+psycopg://" + database_url.removeprefix("postgres://")
+        elif database_url.startswith("postgresql://"):
+            database_url = "postgresql+psycopg://" + database_url.removeprefix("postgresql://")
+        if not database_url.startswith("postgresql+psycopg://"):
+            raise RuntimeError("DATABASE_URL must use PostgreSQL (postgresql://...).")
+        return create_engine(
+            database_url,
+            future=True,
+            pool_pre_ping=True,
+            pool_size=1,
+            max_overflow=0,
+        )
+
     db_path.parent.mkdir(parents=True, exist_ok=True)
     engine = create_engine(
         f"sqlite:///{db_path.as_posix()}",

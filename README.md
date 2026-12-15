@@ -109,3 +109,17 @@ python agent.py
 ```bash
 python -m pytest -v
 ```
+
+## 7. Vercel дээр байнгын өгөгдөл хадгалах
+
+Vercel-ийн serverless filesystem түр байдаг тул SQLite файлыг `/tmp` дотор хадгалбал хүсэлт өөр function instance-д очих эсвэл шинэ instance асах үед өгөгдөл харагдахгүй болно. Vercel deployment нь одоо PostgreSQL холбоосгүй бол эхлэхгүй; ингэснээр түр SQLite руу чимээгүйгээр шилжиж өгөгдөл алдахгүй.
+
+1. Байнгын PostgreSQL сан үүсгээд холболтын URI-г авна.
+2. Vercel төслийн **Settings → Environment Variables** хэсэгт дараах хувьсагчдыг Production болон ашигладаг Preview орчинд нэмнэ:
+   - `DATABASE_URL` — PostgreSQL URI.
+   - `SECMON_SECRET_KEY` — Flask session-д ашиглах тогтвортой, санамсаргүй нууц утга.
+   - `SECMON_AGENT_TOKEN` — агент ба серверт ижил тохируулах нууц утга.
+3. Нууц утгыг `python -c "import secrets; print(secrets.token_urlsafe(48))"` командаар тус тусад нь үүсгэнэ. Нууц утгыг repository-д бүү commit хий.
+4. Хувьсагчдыг хадгалсны дараа deployment-ийг дахин байршуул.
+
+`DATABASE_URL` нь хэрэглэгч, дүрэм, аудит, сэрэмжлүүлэг болон үйл явдлын өгөгдлийг PostgreSQL-д хадгална. Харин хяналтын хавтас, quarantine, log болон тайлангийн бодит файлууд одоогоор Vercel-ийн түр filesystem-д байна; тэдгээр файлыг байнга хадгалахын тулд тусдаа object storage холболт шаардлагатай.

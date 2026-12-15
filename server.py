@@ -178,13 +178,13 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
         int(logging_cfg.get("backup_count", 5)),
     )
 
-    secret_key = get_or_create_secret("SECMON_SECRET_KEY", cert_path.parent / "flask_secret.key")
-    agent_token = get_or_create_secret("SECMON_AGENT_TOKEN", cert_path.parent / "agent_token.key")
+    secret_key = get_or_create_secret("SECMON_SECRET_KEY", cert_path.parent / "flask_secret.key", required=is_vercel)
+    agent_token = get_or_create_secret("SECMON_AGENT_TOKEN", cert_path.parent / "agent_token.key", required=is_vercel)
 
     if server_cfg.get("use_https", True) and not is_vercel:
         ensure_tls_certs(cert_path, key_path)
 
-    engine = create_db_engine(db_path)
+    engine = create_db_engine(db_path, os.environ.get("DATABASE_URL"), require_database_url=is_vercel)
     SessionLocal = init_database(engine)
 
     app = Flask(
