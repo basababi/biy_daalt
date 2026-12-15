@@ -44,6 +44,8 @@ class RiskEngine:
         self._lock = threading.Lock()
         self._burst_windows: dict[str, deque[float]] = defaultdict(deque)
         self._last_burst_alert_at: dict[str, float] = {}
+        self._access_windows: dict[str, deque[tuple[float, str]]] = defaultdict(deque)
+        self._last_access_alert_at: dict[str, float] = {}
 
     def update_config(self, detection_config: dict[str, Any]) -> None:
         with self._lock:
@@ -63,6 +65,25 @@ class RiskEngine:
                 last_alert = self._last_burst_alert_at.get(agent_id, 0.0)
                 if now_monotonic - last_alert >= window_sec:
                     self._last_burst_alert_at[agent_id] = now_monotonic
+                    return True, count
+            return False, count
+
+    def _record_and_check_access_burst(
+        self, actor_id: str, relative_path: str, now_monotonic: float
+    ) -> tuple[bool, int]:
+        threshold = max(2, int(self.config.get("access_burst_threshold_count", 12)))
+        window_sec = max(1.0, float(self.config.get("access_burst_window_seconds", 60)))
+        with self._lock:
+            dq = self._access_windows[actor_id]
+            dq.append((now_monotonic, relative_path))
+            cutoff = now_monotonic - window_sec
+            while dq and dq[0][0] < cutoff:
+                dq.popleft()
+            count = len({path for _, path in dq})
+            if count >= threshold:
+                last_alert = self._last_access_alert_at.get(actor_id, 0.0)
+                if now_monotonic - last_alert >= window_sec:
+                    self._last_access_alert_at[actor_id] = now_monotonic
                     return True, count
             return False, count
 
@@ -209,7 +230,21 @@ class RiskEngine:
                     f"Хэвийн бус огцом файлын идэвхжил ({burst_count} үйлдэл)",
                 )
 
-        # 7. Extension allowlist check
+        # 7. Repeated file reads can indicate data collection or exfiltration.
+        if event_type == "accessed" and rule_on("RULE_ACCESS_BURST", True):
+            is_burst, access_count = self._record_and_check_access_burst(
+                agent_id, norm_path, time.monotonic()
+            )
+            if is_burst:
+                bump(
+                    "HIGH",
+                    82,
+                    f"{self.config.get('access_burst_window_seconds', 60)} секундын дотор {access_count} файл уншсан давтамж илэрлээ",
+                    "RULE_ACCESS_BURST",
+                    f"Файлын хандалтын огцом өсөлт: {agent_id}",
+                )
+
+        # 8. Extension allowlist check
         if (
             rule_on("RULE_UNAPPROVED_EXT", True)
             and event_type in {"created", "modified"}
@@ -226,7 +261,7 @@ class RiskEngine:
                 f"Зөвшөөрөгдөөгүй өргөтгөлтэй файл: {norm_path}",
             )
 
-        # 8. Large file size check
+        # 9. Large file size check
         if rule_on("RULE_LARGE_FILE", True) and file_size > max_bytes and event_type in {"created", "modified"}:
             mb = round(file_size / (1024 * 1024), 2)
             bump(
@@ -237,7 +272,7 @@ class RiskEngine:
                 f"Хэт том файл илэрлээ: {norm_path}",
             )
 
-        # 9. Off-hours activity check
+        # 10. Off-hours activity check
         if rule_on("RULE_OFF_HOURS", False) and self.config.get("flag_off_hours", False):
             check_dt = event_time or dt.datetime.now()
             start_h = int(self.config.get("work_hours_start", 6))
@@ -246,9 +281,9 @@ class RiskEngine:
                 bump(
                     "MEDIUM",
                     40,
-                    f"Ажлын бус цагаар ({check_dt.strftime('%H:%M')}) файлын үйлдэл бүртгэгдлээ",
+                    f"Ажлын бус цагаар ({check_dt.strftime('%H:%M')}) файлын {event_type} үйлдэл бүртгэгдлээ",
                     "RULE_OFF_HOURS",
-                    f"Ажлын бус цагийн файлын өөрчлөлт: {norm_path}",
+                    f"Ажлын бус цагийн файлын үйлдэл: {norm_path}",
                 )
 
         if not reasons:

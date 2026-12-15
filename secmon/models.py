@@ -324,6 +324,13 @@ DEFAULT_DETECTION_RULES = [
         "enabled": True,
     },
     {
+        "rule_code": "RULE_ACCESS_BURST",
+        "name": "Файлын хандалтын огцом өсөлт",
+        "description": "Нэг хэрэглэгч богино хугацаанд олон файл унших үед өгөгдөл бөөнөөр цуглуулах эрсдэлийг илрүүлнэ.",
+        "severity": "HIGH",
+        "enabled": True,
+    },
+    {
         "rule_code": "RULE_UNAPPROVED_EXT",
         "name": "Зөвшөөрөгдөөгүй өргөтгөл (Allowlist зөрчил)",
         "description": "Тохиргоонд заасан зөвшөөрөгдсөн өргөтгөлийн жагсаалтаас гадуурх файл илрүүлнэ.",

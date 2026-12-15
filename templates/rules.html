@@ -53,6 +53,16 @@
         <input class="form-control tabular" type="number" id="pol-max-mb">
       </div>
     </div>
+    <div class="row cols-2" style="margin-bottom:10px;">
+      <div class="form-group">
+        <label class="form-label">Файлын хандалтын босго (файл)</label>
+        <input class="form-control tabular" type="number" min="2" id="pol-access-count">
+      </div>
+      <div class="form-group">
+        <label class="form-label">Хандалтын хугацааны цонх (сек)</label>
+        <input class="form-control tabular" type="number" min="1" id="pol-access-win">
+      </div>
+    </div>
     <div class="form-group" style="display:flex; align-items:center; justify-content:space-between; padding:10px 12px; background:var(--bg-elevated); border:1px solid var(--border-color); border-radius:10px;">
       <label for="pol-offhours" style="font-size:13px; font-weight:500;">Ажлын бус цагийн үйлдлийг анхааруулах</label>
       <label class="switch"><input type="checkbox" id="pol-offhours"><span class="slider"></span></label>
@@ -92,6 +102,8 @@
       document.getElementById("pol-suspicious").value = (d.suspicious_extensions || []).join(", ");
       document.getElementById("pol-burst-count").value = d.burst_threshold_count || 8;
       document.getElementById("pol-burst-win").value = d.burst_window_seconds || 10;
+      document.getElementById("pol-access-count").value = d.access_burst_threshold_count || 12;
+      document.getElementById("pol-access-win").value = d.access_burst_window_seconds || 60;
       document.getElementById("pol-max-mb").value = d.max_file_size_mb || 50;
       document.getElementById("pol-offhours").checked = !!d.flag_off_hours;
       document.getElementById("pol-autoquar").checked = !!d.auto_quarantine_critical;
@@ -120,6 +132,8 @@
           suspicious_extensions: splitList(document.getElementById("pol-suspicious").value),
           burst_threshold_count: parseInt(document.getElementById("pol-burst-count").value, 10),
           burst_window_seconds: parseInt(document.getElementById("pol-burst-win").value, 10),
+          access_burst_threshold_count: parseInt(document.getElementById("pol-access-count").value, 10),
+          access_burst_window_seconds: parseInt(document.getElementById("pol-access-win").value, 10),
           max_file_size_mb: parseInt(document.getElementById("pol-max-mb").value, 10),
           flag_off_hours: document.getElementById("pol-offhours").checked,
           auto_quarantine_critical: document.getElementById("pol-autoquar").checked,

@@ -567,6 +567,71 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
 
         return {"event": ev_dict, "alerts": created_alerts}
 
+    def record_file_access(actor_username: str, actor_role: str, rel_path: str, action: str, target: Path) -> None:
+        """Record a successful user read and feed it into the risk and alert pipeline."""
+        norm_path = normalize_relative_path(rel_path)
+        stat = target.stat()
+        verb = "уншсан" if action == "FILE_READ" else "татсан"
+        with SessionLocal() as db:
+            append_audit(
+                db,
+                actor_username=actor_username,
+                actor_role=actor_role,
+                action=action,
+                target=norm_path,
+                details=f"Файл {verb} ({stat.st_size} bytes).",
+            )
+            process_file_event_payload(
+                db,
+                {
+                    "agent_id": f"web-user:{actor_username}"[:64],
+                    "event_type": "accessed",
+                    "relative_path": norm_path,
+                    "file_size": stat.st_size,
+                },
+            )
+
+    def record_file_access_failure(
+        actor_username: str,
+        actor_role: str,
+        requested_path: str,
+        action: str,
+        status: str,
+        reason: str,
+        *,
+        suspicious: bool = False,
+    ) -> None:
+        """Audit denied or missing-file reads and raise an alert for traversal attempts."""
+        safe_target = str(requested_path)[:512]
+        alert_dict: dict[str, Any] | None = None
+        with SessionLocal() as db:
+            append_audit(
+                db,
+                actor_username=actor_username,
+                actor_role=actor_role,
+                action=action,
+                target=safe_target,
+                status=status,
+                details=reason[:1000],
+            )
+            if suspicious:
+                alert = SecurityAlert(
+                    agent_id=f"web-user:{actor_username}"[:64],
+                    relative_path=safe_target,
+                    title="Файл хянах хавтаснаас гадуур хандах оролдлого",
+                    description=f"{actor_username} файлыг унших/татахдаа хориглосон зам ашиглав: {reason[:500]}",
+                    severity="CRITICAL",
+                    risk_score=98,
+                    rule_code="RULE_PATH_TRAVERSAL",
+                    status="OPEN",
+                )
+                db.add(alert)
+                db.commit()
+                db.refresh(alert)
+                alert_dict = alert.to_dict()
+        if alert_dict:
+            broker.publish("security_alert", alert_dict)
+
     def run_disk_integrity_scan(db, actor_username: str) -> dict[str, Any]:
         """Scan watched directory directly and compare every file against FileBaseline."""
         disk_files: dict[str, Path] = {}
@@ -1280,23 +1345,31 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
         try:
             target = safe_resolve_under(watch_dir, rel_path)
         except ValueError as exc:
-            with SessionLocal() as db:
-                append_audit(
-                    db,
-                    actor_username=g.current_user.username,
-                    actor_role=g.current_user.role,
-                    action="PATH_TRAVERSAL_BLOCKED",
-                    target=rel_path,
-                    status="DENIED",
-                    details=str(exc),
-                )
+            record_file_access_failure(
+                g.current_user.username,
+                g.current_user.role,
+                rel_path,
+                "PATH_TRAVERSAL_BLOCKED",
+                "DENIED",
+                str(exc),
+                suspicious=True,
+            )
             return jsonify({"error": str(exc)}), 400
         if not target.exists() or not target.is_file():
+            record_file_access_failure(
+                g.current_user.username,
+                g.current_user.role,
+                rel_path,
+                "FILE_READ_NOT_FOUND",
+                "NOT_FOUND",
+                "Файл олдсонгүй.",
+            )
             return jsonify({"error": "Файл олдсонгүй."}), 404
 
         stat = target.stat()
         ext = target.suffix.lower()
         norm_rel = normalize_relative_path(rel_path)
+        record_file_access(g.current_user.username, g.current_user.role, norm_rel, "FILE_READ", target)
 
         if ext == ".docx":
             try:
@@ -1374,18 +1447,27 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
         try:
             target = safe_resolve_under(watch_dir, rel_path)
         except ValueError as exc:
+            record_file_access_failure(
+                g.current_user.username,
+                g.current_user.role,
+                rel_path,
+                "PATH_TRAVERSAL_BLOCKED",
+                "DENIED",
+                str(exc),
+                suspicious=True,
+            )
             return jsonify({"error": str(exc)}), 400
         if not target.exists() or not target.is_file():
-            return jsonify({"error": "Файл олдсонгүй."}), 404
-        with SessionLocal() as db:
-            append_audit(
-                db,
-                actor_username=g.current_user.username,
-                actor_role=g.current_user.role,
-                action="FILE_DOWNLOAD",
-                target=normalize_relative_path(rel_path),
-                details=f"Файл татав ({target.stat().st_size} bytes).",
+            record_file_access_failure(
+                g.current_user.username,
+                g.current_user.role,
+                rel_path,
+                "FILE_DOWNLOAD_NOT_FOUND",
+                "NOT_FOUND",
+                "Татах файл олдсонгүй.",
             )
+            return jsonify({"error": "Файл олдсонгүй."}), 404
+        record_file_access(g.current_user.username, g.current_user.role, rel_path, "FILE_DOWNLOAD", target)
         return send_file(target, as_attachment=True, download_name=target.name)
 
     @app.post("/api/files/create")
@@ -1822,6 +1904,10 @@ def create_app(config_override: dict[str, Any] | None = None, base_dir: Path | N
             det["burst_threshold_count"] = max(2, int(data["burst_threshold_count"]))
         if "burst_window_seconds" in data:
             det["burst_window_seconds"] = max(1, int(data["burst_window_seconds"]))
+        if "access_burst_threshold_count" in data:
+            det["access_burst_threshold_count"] = max(2, int(data["access_burst_threshold_count"]))
+        if "access_burst_window_seconds" in data:
+            det["access_burst_window_seconds"] = max(1, int(data["access_burst_window_seconds"]))
         if "max_file_size_mb" in data:
             det["max_file_size_mb"] = max(1, int(data["max_file_size_mb"]))
         if "flag_off_hours" in data:

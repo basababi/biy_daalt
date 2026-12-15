@@ -41,6 +41,8 @@
     "max_file_size_mb": 50,
     "burst_threshold_count": 8,
     "burst_window_seconds": 10,
+    "access_burst_threshold_count": 12,
+    "access_burst_window_seconds": 60,
     "work_hours_start": 6,
     "work_hours_end": 23,
     "flag_off_hours": false,
